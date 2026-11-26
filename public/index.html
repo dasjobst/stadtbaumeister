@@ -33,6 +33,7 @@
       <button data-speed="2" title="Schnell">▶▶</button>
       <button data-speed="3" title="Sehr schnell">▶▶▶</button>
     </div>
+    <button id="cloudButton" title="Online-Speichern"><span aria-hidden="true">☁</span> <span id="cloudLabel">Nur dieses Gerät</span></button>
     <button id="menuButton">Menü</button>
   </header>
 
@@ -81,11 +82,61 @@
         <button id="continueButton" class="primary">Weiterspielen</button>
         <button id="newButton">Neue Stadt</button>
       </div>
-      <p id="newWarning" class="warning" hidden>Die jetzige Stadt wird dabei überschrieben. Zum Bestätigen noch einmal klicken.</p>
+      <p id="newWarning" class="warning" hidden></p>
+
+      <section id="cloudSection">
+        <h2>Auf anderen Geräten weiterspielen</h2>
+        <p id="cloudFile" hidden>Das geht nur auf der Webseite, nicht beim Öffnen der Datei vom Computer.</p>
+        <div id="cloudOff">
+          <p>Stelle deine Stadt online. Du bekommst einen Link, mit dem du auf jedem Gerät weiterbaust – ohne Anmeldung.</p>
+          <button id="cloudEnable">Stadt online speichern</button>
+        </div>
+        <div id="cloudOn" hidden>
+          <p id="cloudState" aria-live="polite"></p>
+          <input id="cloudCode" type="text" readonly aria-label="Dein Stadt-Code">
+          <div class="buttons">
+            <button id="cloudCopy">Link kopieren</button>
+            <button id="cloudShare" hidden>Teilen …</button>
+            <button id="cloudSave">Jetzt speichern</button>
+            <button id="cloudStop">Trennen</button>
+          </div>
+          <p class="keys">Heb den Link gut auf: Ohne ihn lässt sich die Online-Stadt nicht wiederfinden. Wer ihn kennt, kann die Stadt öffnen und verändern.</p>
+        </div>
+        <form id="cloudLoadForm">
+          <label for="cloudInput">Stadt von einem anderen Gerät laden</label>
+          <div class="row">
+            <input id="cloudInput" type="text" placeholder="Link oder Code einfügen" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button type="submit">Laden</button>
+          </div>
+          <p id="cloudError" class="warning" role="alert" hidden></p>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <div id="choice" class="modal" hidden>
+    <div class="box panel" role="alertdialog" aria-labelledby="choiceTitle">
+      <h2 id="choiceTitle"></h2>
+      <p id="choiceText"></p>
+      <div class="cards">
+        <button id="choiceRemote" class="card"></button>
+        <button id="choiceLocal" class="card"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="idle" class="modal" hidden>
+    <div class="box panel">
+      <h2>Pause</h2>
+      <p>Du warst eine Weile weg. Beim Weiterspielen wird geprüft, ob du inzwischen auf einem anderen Gerät gebaut hast.</p>
+      <button id="idleButton" class="primary">Weiterspielen</button>
     </div>
   </div>
 
   <script src="sim.js"></script>
+  <script src="cloud.js"></script>
+  <script src="art.js"></script>
+  <script src="landscape.js"></script>
   <script src="render.js"></script>
   <script src="game.js"></script>
 </body>

@@ -1,0 +1,97 @@
+import { getStore } from "@netlify/blobs"
+import type { Config } from "@netlify/functions"
+
+/*
+ * Online-Spielstand für Stadtbaumeister.
+ * Wer den Stadt-Code kennt, darf die Stadt lesen und weiterbauen. Der Code selbst
+ * wird nie gespeichert – nur sein SHA-256 dient als Blob-Schlüssel.
+ *
+ * Jeder Stand hat eine Nummer `rev`. Geschrieben wird nur, wenn der Client auf dem
+ * neuesten Stand aufbaut. Sonst antwortet die Funktion mit 409 und dem aktuellen Stand,
+ * damit nie unbemerkt die Arbeit eines anderen Geräts überschrieben wird.
+ */
+
+type City = { rev: number; savedAt: string; writeId: string; save: string }
+
+const MAX_SAVE = 120_000
+const CODE_RE = /^[A-HJ-NP-Z2-9]{24}$/
+const WRITE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
+const TILE_ARRAYS = ["terrain", "type", "level", "burning", "variant"]
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  })
+
+// Nur nehmen, was wirklich wie ein Spielstand aussieht
+function isSave(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > MAX_SAVE) return false
+  try {
+    const d = JSON.parse(value)
+    return d?.version === 1 && TILE_ARRAYS.every((k) => typeof d[k] === "string" && /^[0-9,]+$/.test(d[k]))
+  } catch {
+    return false
+  }
+}
+
+async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+export default async (req: Request) => {
+  if (req.method !== "GET" && req.method !== "PUT") return json({ error: "method" }, 405)
+
+  const auth = req.headers.get("authorization") ?? ""
+  const code = auth.startsWith("Bearer ") ? auth.slice(7).trim() : ""
+  if (!CODE_RE.test(code)) return json({ error: "code" }, 401)
+
+  const store = getStore({ name: "cities", consistency: "strong" })
+  const key = await sha256Hex(code)
+
+  if (req.method === "GET") {
+    const city = (await store.get(key, { type: "json" })) as City | null
+    if (!city) return json({ error: "none" }, 404)
+    const known = Number(new URL(req.url).searchParams.get("rev"))
+    return known === city.rev ? json({ rev: city.rev, unchanged: true }) : json(city)
+  }
+
+  const raw = await req.text()
+  if (raw.length > MAX_SAVE * 1.5) return json({ error: "too-large" }, 413)
+
+  let baseRev: number, writeId: string, save: string
+  try {
+    const body = JSON.parse(raw)
+    if (!Number.isInteger(body.baseRev) || body.baseRev < 0) throw new Error("baseRev")
+    if (typeof body.writeId !== "string" || !WRITE_ID_RE.test(body.writeId)) throw new Error("writeId")
+    if (!isSave(body.save)) throw new Error("save")
+    ;({ baseRev, writeId, save } = body)
+  } catch {
+    return json({ error: "format" }, 400)
+  }
+
+  const current = await store.getWithMetadata(key, { type: "json" })
+  const city = current ? (current.data as City) : null
+
+  if (!city && baseRev !== 0) return json({ error: "none" }, 404)
+  if (city && city.rev !== baseRev) return json({ error: "conflict", ...city }, 409)
+
+  const next: City = { rev: baseRev + 1, savedAt: new Date().toISOString(), writeId, save }
+  // Ohne Versionskennung ließe sich nicht absichern, dass niemand dazwischenkommt:
+  // Die Bibliothek würde dann stillschweigend ohne Bedingung schreiben.
+  if (current && !current.etag) return json({ error: "no-etag" }, 503)
+  // Bedingtes Schreiben: Kommt gleichzeitig ein anderes Gerät dazwischen, schlägt es fehl
+  const result = await store.setJSON(key, next, current ? { onlyIfMatch: current.etag! } : { onlyIfNew: true })
+  if (!result.modified) {
+    const winner = (await store.get(key, { type: "json" })) as City
+    return json({ error: "conflict", ...winner }, 409)
+  }
+  return json({ rev: next.rev, savedAt: next.savedAt })
+}
+
+export const config: Config = {
+  path: "/api/city",
+  method: ["GET", "PUT"],
+  rateLimit: { windowLimit: 90, windowSize: 60, aggregateBy: ["ip", "domain"] },
+}

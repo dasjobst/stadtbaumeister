@@ -1,0 +1,14 @@
+{
+  "name": "stadtbaumeister",
+  "version": "1.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Städtebau-Spiel im Browser, geräteübergreifend weiterspielbar.",
+  "scripts": {
+    "test": "node test/sync.test.js"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^10.0.0",
+    "@netlify/functions": "^4.0.0"
+  }
+}

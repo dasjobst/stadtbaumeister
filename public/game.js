@@ -44,8 +44,17 @@
   const inMap = (x, y) => x >= 0 && y >= 0 && x < Sim.SIZE && y < Sim.SIZE;
 
   /* ---------- Speichern und Laden ---------- */
+  // Manche Browser sperren localStorage; dann läuft das Spiel ohne Speichern weiter
+  const storage = {
+    getItem(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    setItem(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* gesperrt */ } },
+    removeItem(key) { try { localStorage.removeItem(key); } catch (e) { /* gesperrt */ } }
+  };
+
   function save() {
-    try { localStorage.setItem(SAVE_KEY, Sim.serialize(state)); } catch (e) { /* Speicher gesperrt */ }
+    const text = Sim.serialize(state);
+    storage.setItem(SAVE_KEY, text);
+    return text;
   }
 
   function load() {
@@ -58,13 +67,19 @@
     }
   }
 
-  function newCity() {
-    state = Sim.create(Math.floor(Math.random() * 4294967295));
-    state.disasters = $('disasters').checked;
+  // Alles vergessen, was sich auf die bisherige Stadt bezog
+  function resetView() {
     cars.length = 0;
     selected = null;
     marker = null;
+    drag = null;
     $('info').hidden = true;
+  }
+
+  function newCity() {
+    state = Sim.create(Math.floor(Math.random() * 4294967295));
+    state.disasters = $('disasters').checked;
+    resetView();
     $('toasts').textContent = '';
     cam.zoom = window.innerWidth < 760 ? 0.6 : 0.85;
     centerOnLand();
@@ -248,7 +263,7 @@
     const result = Sim.build(state, tiles, tool.id);
     if (result.broke) notice('Dafür reicht das Geld nicht.');
     else if (!result.built && result.reason) notice(result.reason);
-    if (result.built) { updateHud(); save(); }
+    if (result.built) { updateHud(); save(); playerChanged(); }
   }
 
   /* ---------- Maus und Finger ---------- */
@@ -360,8 +375,10 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
+  const modalOpen = () => ['dialog', 'choice', 'idle'].some((id) => !$(id).hidden);
+
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || !$('dialog').hidden) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || modalOpen()) return;
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     const key = e.key.toLowerCase();
     if (PAN_KEYS[key]) { keys.add(key); e.preventDefault(); return; }
@@ -388,7 +405,7 @@
     Sim.recompute(state);
     updateHud();
   });
-  $('tax').addEventListener('change', (e) => { save(); e.target.blur(); });
+  $('tax').addEventListener('change', (e) => { save(); playerChanged(); e.target.blur(); });
   $('overlay').addEventListener('change', (e) => { view.overlay = e.target.value; e.target.blur(); });
 
   function openDialog(canContinue) {
@@ -398,22 +415,307 @@
     $('newButton').classList.toggle('primary', !canContinue);
     $('newButton').dataset.armed = canContinue ? '' : 'yes';
     $('newWarning').hidden = true;
+    $('cloudError').hidden = true;
     $('disasters').checked = state.disasters;
+    renderCloud();
   }
   $('menuButton').addEventListener('click', () => openDialog(true));
   $('continueButton').addEventListener('click', () => { $('dialog').hidden = true; });
-  $('disasters').addEventListener('change', (e) => { state.disasters = e.target.checked; save(); });
-  $('newButton').addEventListener('click', () => {
+  $('disasters').addEventListener('change', (e) => { state.disasters = e.target.checked; save(); playerChanged(); });
+  $('newButton').addEventListener('click', async () => {
     // Zweiter Klick nötig, wenn dabei eine Stadt verloren ginge
     if (!$('newButton').dataset.armed) {
       $('newButton').dataset.armed = 'yes';
+      $('newWarning').textContent = sync && sync.code
+        ? 'Deine jetzige Stadt bleibt online. Kopiere vorher ihren Link, sonst findest du sie nicht wieder. Zum Bestätigen noch einmal klicken.'
+        : 'Die jetzige Stadt wird dabei überschrieben. Zum Bestätigen noch einmal klicken.';
       $('newWarning').hidden = false;
       return;
+    }
+    if (sync && sync.code) {
+      $('newButton').disabled = true;
+      await sync.save();       // letzten Stand der alten Stadt sichern
+      sync.disconnect();       // die neue Stadt darf die alte nicht überschreiben
+      $('newButton').disabled = false;
     }
     newCity();
     save();
     $('dialog').hidden = true;
     selectTool(TOOLS[1]);
+  });
+
+  /* ---------- Online-Speichern ---------- */
+  const SAVE_DELAY = 4000;            // nach der letzten Bauaktion
+  const SAVE_MAX_WAIT = 15000;        // auch bei ununterbrochenem Bauen
+  const PROGRESS_INTERVAL = 60000;    // reiner Zeitfortschritt
+  const IDLE_PAUSE = 5 * 60000;
+  const STATUS_TEXT = {
+    off: 'Nur dieses Gerät', saved: 'Online gespeichert', pending: 'Noch nicht gespeichert',
+    saving: 'Speichert …', offline: 'Offline', error: 'Speichern klappt nicht', conflict: 'Zwei Stände'
+  };
+
+  // Beim Öffnen als Datei gibt es keinen Server
+  const sync = location.protocol === 'file:' ? null : CloudSync.create({
+    storage,
+    fetch: (url, init) => window.fetch(url, init),
+    getSave: save,
+    applySave(text) {
+      state = Sim.deserialize(text);
+      resetView();
+      save();
+      updateHud();
+      refreshPreview();
+    },
+    resolve: askConflict,
+    onStatus: () => renderCloud(),
+    onAdopt: () => toast('Neueren Stand von einem anderen Gerät geladen.', 'good')
+  });
+
+  function renderCloud() {
+    const status = sync ? sync.status : 'off';
+    $('cloudLabel').textContent = STATUS_TEXT[status];
+    $('cloudButton').dataset.status = status;
+    $('cloudButton').hidden = !sync;
+    $('cloudFile').hidden = Boolean(sync);
+    $('cloudLoadForm').hidden = !sync;
+    $('cloudOff').hidden = !sync || Boolean(sync.code);
+    $('cloudOn').hidden = !sync || !sync.code;
+    if (!sync || !sync.code) return;
+    $('cloudCode').value = CloudSync.formatCode(sync.code);
+    const time = sync.savedAt ? ` (zuletzt ${formatTime(sync.savedAt)})` : '';
+    $('cloudState').textContent = {
+      saved: `✓ Online gespeichert${time}`,
+      pending: `Änderungen werden gleich gespeichert${time}`,
+      saving: 'Speichert …',
+      offline: `Keine Verbindung. Du kannst weiterbauen, gespeichert wird, sobald du wieder online bist${time}.`,
+      error: `Der Online-Speicher antwortet nicht richtig. Auf diesem Gerät ist alles gesichert${time}.`,
+      conflict: 'Es gibt zwei verschiedene Stände.'
+    }[status] || '';
+  }
+
+  function formatTime(iso) {
+    const date = new Date(iso);
+    const time = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    return date.toDateString() === new Date().toDateString()
+      ? `${time} Uhr`
+      : `${date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}, ${time} Uhr`;
+  }
+
+  /* Auswahl zwischen zwei Ständen – nie wird ohne Nachfrage etwas Gebautes verworfen */
+  const describe = (s) =>
+    `${MONTHS[s.month % 12]} ${1900 + Math.floor(s.month / 12)} · ${s.stats.pop.toLocaleString('de-DE')} Einwohner · ${euro(s.money)}`;
+
+  let choiceQueue = Promise.resolve();
+  function choose({ title, text, remote, local }) {
+    const run = choiceQueue.then(() => new Promise((done) => {
+      const fill = (id, card, answer) => {
+        const button = $(id);
+        button.textContent = '';
+        for (const [tag, content, className] of [['b', card.name], ['span', card.detail], ['span', card.pick, 'pick']]) {
+          const el = document.createElement(tag);
+          el.textContent = content;
+          if (className) el.className = className;
+          button.appendChild(el);
+        }
+        button.onclick = () => { $('choice').hidden = true; done(answer); };
+      };
+      keys.clear();
+      drag = null;
+      $('choiceTitle').textContent = title;
+      $('choiceText').textContent = text;
+      fill('choiceRemote', remote, 'remote');
+      fill('choiceLocal', local, 'local');
+      $('choice').hidden = false;
+    }));
+    choiceQueue = run;
+    return run;
+  }
+
+  function askConflict(remote) {
+    const online = Sim.deserialize(remote.save);
+    return choose({
+      title: 'Zwei verschiedene Stände',
+      text: 'Du hast hier etwas geändert und inzwischen auch auf einem anderen Gerät. Nur ein Stand kann bleiben, der andere wird verworfen.',
+      remote: {
+        name: 'Anderes Gerät (online)',
+        detail: `${describe(online)} · gespeichert ${formatTime(remote.savedAt)}`,
+        pick: 'Diesen laden'
+      },
+      local: { name: 'Dieses Gerät', detail: describe(state), pick: 'Diesen behalten' }
+    });
+  }
+
+  async function loadByCode(input) {
+    const showError = (text) => {
+      if ($('dialog').hidden) openDialog(true);
+      $('cloudError').textContent = text;
+      $('cloudError').hidden = false;
+    };
+    const code = CloudSync.parseCode(input);
+    if (!code) { showError('Das ist kein gültiger Link oder Code. Ein Code hat 24 Zeichen.'); return false; }
+    if (code === sync.code) {
+      await sync.check();
+      $('dialog').hidden = true;
+      return true;
+    }
+
+    let remote, online;
+    try {
+      remote = await sync.fetchCity(code);
+      online = Sim.deserialize(remote.save);
+    } catch (e) {
+      showError({
+        none: 'Unter diesem Code gibt es keine Stadt.',
+        offline: 'Keine Verbindung. Bitte später noch einmal versuchen.',
+        server: 'Der Online-Speicher antwortet nicht. Bitte später noch einmal versuchen.'
+      }[e.kind] || 'Dieser Spielstand ist beschädigt.');
+      return false;
+    }
+
+    // Nur nachfragen, wenn hier schon etwas gebaut wurde
+    if (state.type.some((t) => t !== T.NONE)) {
+      const answer = await choose({
+        title: 'Stadt laden?',
+        text: sync.code
+          ? 'Die Stadt auf diesem Gerät wird ausgetauscht. Sie bleibt online unter ihrem Link erhalten.'
+          : 'Die Stadt auf diesem Gerät ist nicht online. Wenn du die andere lädst, geht sie verloren.',
+        remote: { name: 'Stadt aus dem Link', detail: describe(online), pick: 'Laden' },
+        local: { name: 'Stadt auf diesem Gerät', detail: describe(state), pick: 'Behalten' }
+      });
+      if (answer !== 'remote') return false;
+    }
+    if (sync.code) await sync.save();
+    sync.adopt(code, remote);
+    centerOnLand();
+    $('cloudInput').value = '';
+    $('dialog').hidden = true;
+    toast('Stadt geladen. Ab jetzt wird sie online gespeichert.', 'good');
+    return true;
+  }
+
+  const cityLink = () => `${location.origin}${location.pathname}#stadt=${sync.code}`;
+
+  $('cloudButton').addEventListener('click', () => {
+    openDialog(true);
+    $('cloudSection').scrollIntoView({ block: 'nearest' });
+  });
+  $('cloudEnable').addEventListener('click', async () => {
+    $('cloudEnable').disabled = true;
+    await sync.enable();
+    $('cloudEnable').disabled = false;
+    renderCloud();
+  });
+  $('cloudSave').addEventListener('click', async () => {
+    sync.touch();
+    await sync.save();
+    renderCloud();
+  });
+  $('cloudStop').addEventListener('click', () => {
+    if (!$('cloudStop').dataset.armed) {
+      $('cloudStop').dataset.armed = 'yes';
+      $('cloudStop').textContent = 'Wirklich trennen?';
+      setTimeout(() => { delete $('cloudStop').dataset.armed; $('cloudStop').textContent = 'Trennen'; }, 5000);
+      return;
+    }
+    delete $('cloudStop').dataset.armed;
+    $('cloudStop').textContent = 'Trennen';
+    sync.disconnect();
+    renderCloud();
+  });
+  $('cloudCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(cityLink());
+      $('cloudCopy').textContent = 'Kopiert ✓';
+    } catch (e) {
+      $('cloudCode').value = cityLink();
+      $('cloudCode').select();
+      $('cloudCopy').textContent = 'Bitte von Hand kopieren';
+    }
+    setTimeout(() => { $('cloudCopy').textContent = 'Link kopieren'; }, 2500);
+  });
+  if (navigator.share) {
+    $('cloudShare').hidden = false;
+    $('cloudShare').addEventListener('click', () => {
+      navigator.share({ title: 'Meine Stadt', url: cityLink() }).catch(() => { /* abgebrochen */ });
+    });
+  }
+  $('cloudLoadForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    loadByCode($('cloudInput').value);
+  });
+
+  // Wann wird gespeichert und nachgesehen?
+  let saveTimer = null;
+  let waitingSince = 0;
+  let lastInput = Date.now();
+  let lastCheck = 0;
+
+  function playerChanged() {
+    if (!sync || !sync.code) return;
+    sync.touch();
+    const now = Date.now();
+    waitingSince = waitingSince || now;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { waitingSince = 0; sync.save(); },
+      Math.max(0, Math.min(SAVE_DELAY, waitingSince + SAVE_MAX_WAIT - now)));
+  }
+
+  function checkOnline() {
+    if (!sync || !sync.code || Date.now() - lastCheck < 3000) return Promise.resolve();
+    lastCheck = Date.now();
+    return sync.check();
+  }
+
+  if (sync) {
+    // Ein offen vergessenes Gerät soll nicht endlos weiterspeichern
+    setInterval(() => {
+      if (!sync.code || document.hidden) return;
+      const idleFor = Date.now() - lastInput;
+      if (sync.status === 'offline' || sync.status === 'error') sync.check();
+      else if (idleFor < PROGRESS_INTERVAL * 2) sync.save();
+      if (idleFor > IDLE_PAUSE && speed && !modalOpen()) {
+        sync.save();
+        $('idle').hidden = false;
+      }
+    }, PROGRESS_INTERVAL / 2);
+
+    for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+      window.addEventListener(type, () => {
+        const away = Date.now() - lastInput;
+        lastInput = Date.now();
+        if (away > PROGRESS_INTERVAL) checkOnline();
+      }, { capture: true, passive: true });
+    }
+
+    $('idleButton').addEventListener('click', async () => {
+      $('idleButton').disabled = true;
+      lastCheck = 0;
+      await checkOnline();
+      $('idleButton').disabled = false;
+      $('idle').hidden = true;
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!sync.code) return;
+      if (document.hidden) { save(); sync.save({ keepalive: true }); }
+      else checkOnline();
+    });
+    window.addEventListener('pagehide', () => { if (sync.code) sync.save({ keepalive: true }); });
+    window.addEventListener('focus', checkOnline);
+    window.addEventListener('online', () => { lastCheck = 0; checkOnline(); });
+  }
+
+  // Ein Link wie …/#stadt=CODE bringt die Stadt auf ein neues Gerät.
+  // Der Teil hinter # wird nie an den Server geschickt; er wird sofort aus der Adresszeile entfernt.
+  function takeLinkedCode() {
+    if (!location.hash.startsWith('#stadt=')) return null;
+    const linked = location.hash;
+    history.replaceState(null, '', location.pathname + location.search);
+    return linked;
+  }
+  window.addEventListener('hashchange', () => {
+    const linked = takeLinkedCode();
+    if (linked && sync) loadByCode(linked);
   });
 
   /* ---------- Verkehr (nur Optik) ---------- */
@@ -481,6 +783,7 @@
       }
     }
     updateHud();
+    if (sync) sync.tick();
     if (state.month % 3 === 0) save();
   }
 
@@ -489,7 +792,7 @@
     const dt = Math.min(100, time - lastFrame);
     lastFrame = time;
 
-    if (speed && $('dialog').hidden) {
+    if (speed && !modalOpen()) {
       monthClock += dt;
       if (monthClock >= MONTH_MS[speed]) { monthClock = 0; step(); }
     }
@@ -523,5 +826,11 @@
   }
   selectTool(TOOLS[0]);
   openDialog(Boolean(saved));
+  const linked = takeLinkedCode();
+  if (sync) {
+    // Fehlt der lokale Stand, darf die leere Ersatzstadt den Online-Stand nicht überschreiben
+    if (!saved && sync.code) sync.forgetBase();
+    (sync.code ? sync.check() : Promise.resolve()).then(() => { if (linked) loadByCode(linked); });
+  }
   requestAnimationFrame((t) => { lastFrame = t; requestAnimationFrame(frame); });
 })();

@@ -562,12 +562,23 @@
     const d = JSON.parse(json);
     if (!d || d.version !== 1 || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
     const s = create(d.seed, d.size);
+    // Spielstände kommen auch aus dem Netz: unbekannte Werte würden das Spiel abstürzen lassen
+    const limits = { terrain: 2, type: T.RUBBLE, level: 3, burning: 10, variant: 255 };
     for (const key of SAVED_ARRAYS) {
       const values = String(d[key]).split(',').map(Number);
-      if (values.length !== s[key].length) throw new Error('Spielstand ist beschädigt');
+      const valid = values.length === s[key].length &&
+        values.every((v) => Number.isInteger(v) && v >= 0 && v <= limits[key]);
+      if (!valid) throw new Error('Spielstand ist beschädigt');
       s[key].set(values);
     }
-    for (const key of ['rng', 'money', 'tax', 'month', 'disasters', 'milestone', 'budget']) s[key] = d[key];
+    for (const key of ['rng', 'money', 'tax', 'month', 'milestone']) {
+      if (!Number.isFinite(d[key])) throw new Error('Spielstand ist beschädigt');
+      s[key] = d[key];
+    }
+    s.tax = clamp(Math.round(s.tax), 0, 20);
+    s.disasters = d.disasters === true;
+    const budget = d.budget || {};
+    s.budget = { income: Number(budget.income) || 0, upkeep: Number(budget.upkeep) || 0 };
     recompute(s);
     return s;
   }
