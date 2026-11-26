@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Stadtbaumeister</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="map" aria-label="Stadtkarte"></canvas>
+
+  <header id="topbar" class="panel">
+    <div class="stat"><span class="label">Datum</span><b id="date">–</b></div>
+    <div class="stat"><span class="label">Kasse</span><b id="money">–</b><small id="balance"></small></div>
+    <div class="stat"><span class="label">Einwohner</span><b id="pop">0</b><small id="rank"></small></div>
+    <div class="stat"><span class="label">Zufriedenheit</span><b id="happy">–</b></div>
+    <div class="stat"><span class="label">Strom</span><b id="power">–</b></div>
+    <div class="stat demand" title="Nachfrage: Wohnen, Gewerbe, Industrie">
+      <span class="label">Nachfrage</span>
+      <div class="bars">
+        <div class="bar res"><i id="dRes"></i><em>W</em></div>
+        <div class="bar com"><i id="dCom"></i><em>G</em></div>
+        <div class="bar ind"><i id="dInd"></i><em>I</em></div>
+      </div>
+    </div>
+    <label class="stat tax">
+      <span class="label">Steuer <b id="taxValue">9 %</b></span>
+      <input id="tax" type="range" min="0" max="20" step="1" value="9">
+    </label>
+    <div class="speeds" role="group" aria-label="Spieltempo">
+      <button data-speed="0" title="Pause (Leertaste)">❚❚</button>
+      <button data-speed="1" title="Normal">▶</button>
+      <button data-speed="2" title="Schnell">▶▶</button>
+      <button data-speed="3" title="Sehr schnell">▶▶▶</button>
+    </div>
+    <button id="menuButton">Menü</button>
+  </header>
+
+  <nav id="tools" class="panel" aria-label="Werkzeuge"></nav>
+
+  <aside id="side" class="panel">
+    <canvas id="minimap" width="224" height="116" aria-label="Übersichtskarte"></canvas>
+    <label for="overlay">Ansicht</label>
+    <select id="overlay">
+      <option value="none">Normal</option>
+      <option value="power">Strom</option>
+      <option value="pollution">Verschmutzung</option>
+      <option value="value">Bodenwert</option>
+      <option value="crime">Kriminalität</option>
+      <option value="police">Polizei-Reichweite</option>
+      <option value="fire">Feuerwehr-Reichweite</option>
+      <option value="school">Schul-Reichweite</option>
+    </select>
+  </aside>
+
+  <div id="info" class="panel" hidden></div>
+  <div id="cursorTip" hidden></div>
+
+  <footer id="messages">
+    <div id="toasts" aria-live="polite"></div>
+    <div id="advice" class="panel"></div>
+  </footer>
+
+  <div id="dialog" hidden>
+    <div class="box panel">
+      <h1>Stadtbaumeister</h1>
+      <p>Baue aus einer leeren Landschaft eine Metropole.</p>
+      <ol>
+        <li><b>Straße</b> ziehen.</li>
+        <li><b>Kraftwerk</b> an die Straße setzen. Strom fließt über Straßen, Zonen und Gebäude und überbrückt ein freies Feld.</li>
+        <li><b>Wohngebiet</b>, <b>Industrie</b> und später <b>Gewerbe</b> ausweisen – höchstens 2 Felder von einer Straße entfernt.</li>
+        <li>Zeit laufen lassen. Die Balken oben zeigen, was gerade gefragt ist.</li>
+      </ol>
+      <p>Schulen, Parks, Polizei und Wasserlage lassen die Häuser höher wachsen. Schmutz vertreibt die Leute.</p>
+      <p class="keys">
+        Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
+        Zoom: Mausrad · Pause: Leertaste · Werkzeug ablegen: Esc
+      </p>
+      <label class="check"><input type="checkbox" id="disasters" checked> Brände können ausbrechen</label>
+      <div class="buttons">
+        <button id="continueButton" class="primary">Weiterspielen</button>
+        <button id="newButton">Neue Stadt</button>
+      </div>
+      <p id="newWarning" class="warning" hidden>Die jetzige Stadt wird dabei überschrieben. Zum Bestätigen noch einmal klicken.</p>
+    </div>
+  </div>
+
+  <script src="sim.js"></script>
+  <script src="render.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
