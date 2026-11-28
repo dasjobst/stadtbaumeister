@@ -25,6 +25,13 @@
 
   const formatCode = (code) => code.match(/.{1,4}/g).join('-');
 
+  // Kennung, mit der der Stand Nummer `rev` in die Vorgeschichte des Online-Stands einging
+  function idAt(remote, rev) {
+    if (rev === remote.rev) return remote.writeId;
+    const earlier = remote.earlier || [];
+    return rev < remote.rev ? earlier[earlier.length - (remote.rev - rev)] : undefined;
+  }
+
   class SyncError extends Error {
     constructor(kind) { super(kind); this.kind = kind; }
   }
@@ -45,7 +52,8 @@
     const onStatus = options.onStatus || (() => {});
     const onAdopt = options.onAdopt || (() => {});
 
-    // rev: letzter gemeinsamer Stand. changes/synced zählen Eingriffe des Spielers.
+    // rev und base (dessen Kennung): letzter gemeinsamer Stand. baseCarried: Er kam von hier
+    // und enthielt Eingriffe des Spielers. changes/synced zählen diese Eingriffe.
     let meta = readMeta();
     let status = meta ? (meta.dirty ? 'pending' : 'saved') : 'off';
     let changes = meta && meta.dirty ? 1 : 0;
@@ -75,10 +83,11 @@
       onStatus(next);
     }
 
-    async function request(code, method, { body, rev, keepalive } = {}) {
+    async function request(code, method, { body, rev, base, keepalive } = {}) {
+      const query = rev ? `?rev=${rev}${base ? `&base=${base}` : ''}` : '';
       let response;
       try {
-        response = await options.fetch(rev ? `${endpoint}?rev=${rev}` : endpoint, {
+        response = await options.fetch(endpoint + query, {
           method,
           headers: { authorization: `Bearer ${code}`, ...(body ? { 'content-type': 'application/json' } : {}) },
           body,
@@ -112,13 +121,27 @@
       return run;
     }
 
+    // Ab jetzt gilt dieser Stand (oder keiner) als gemeinsame Grundlage
+    function setBase(rev, writeId, carried = false) {
+      meta.rev = rev;
+      meta.base = writeId;
+      meta.baseCarried = carried;
+    }
+
     // Der Server hat einen anderen Stand als erwartet
     async function reconcile(remote, still) {
       if (meta.writeIds.includes(remote.writeId)) {
         // Unser eigener Schreibvorgang, dessen Antwort nie ankam
-        meta.rev = remote.rev;
+        setBase(remote.rev, remote.writeId);
         writeMeta();
         return 'own';
+      }
+      // Als gespeichert gemeldet, aber von einem gleichzeitigen Speichern verdrängt:
+      // Die Eingriffe darin sind doch nicht online
+      const known = idAt(remote, meta.rev);
+      if (meta.base && known && known !== meta.base && meta.baseCarried && changes <= synced) {
+        changes = synced + 1;
+        writeMeta();
       }
       let choice = 'remote';
       if (changes > synced) {
@@ -128,7 +151,7 @@
       }
       if (choice === 'remote') {
         applySave(remote.save); // wirft bei beschädigtem Stand, dann bleibt hier alles beim Alten
-        meta.rev = remote.rev;
+        setBase(remote.rev, remote.writeId);
         synced = changes;
         progress = false;
         writeMeta();
@@ -136,7 +159,7 @@
         onAdopt(remote);
         return 'adopted';
       }
-      meta.rev = remote.rev; // bewusst überschreiben
+      setBase(remote.rev, remote.writeId); // bewusst überschreiben
       writeMeta();
       return 'keep';
     }
@@ -146,7 +169,8 @@
       const writeId = newWriteId();
       meta.writeIds = [...meta.writeIds, writeId].slice(-8);
       writeMeta(); // vor dem Senden merken, falls die Seite dabei geschlossen wird
-      const body = JSON.stringify({ baseRev: meta.rev, writeId, save: getSave() });
+      const baseId = meta.rev ? meta.base : undefined;
+      const body = JSON.stringify({ baseRev: meta.rev, baseId, writeId, save: getSave() });
       progress = false;
       setStatus('saving');
 
@@ -160,7 +184,7 @@
       if (!still()) return 'stale';
 
       if (result.status === 200) {
-        meta.rev = result.data.rev;
+        setBase(result.data.rev, writeId, countedChanges > synced);
         meta.savedAt = result.data.savedAt;
         synced = Math.max(synced, countedChanges);
         writeMeta();
@@ -170,7 +194,7 @@
       progress = true;
       if (attempt >= 2) throw new SyncError('server');
       if (result.status === 404) {
-        meta.rev = 0; // Online-Stand fehlt: neu anlegen
+        setBase(0, null); // Online-Stand fehlt: neu anlegen
         return upload(still, keepalive, attempt + 1);
       }
       const outcome = await reconcile(result.data, still);
@@ -195,7 +219,7 @@
       // Der Stand auf diesem Gerät ging verloren: der Online-Stand soll gelten
       forgetBase() {
         if (!meta) return;
-        meta.rev = 0;
+        setBase(0, null);
         meta.writeIds = []; // auch eigene frühere Stände gelten jetzt als maßgeblich
         changes = synced = 0;
         progress = false;
@@ -217,13 +241,14 @@
       // Hat inzwischen ein anderes Gerät weitergebaut?
       check() {
         return enqueue(async (still) => {
-          const result = await request(meta.code, 'GET', { rev: meta.rev });
+          const result = await request(meta.code, 'GET', { rev: meta.rev, base: meta.base });
           if (!still()) return 'stale';
           if (result.status === 404) {
-            meta.rev = 0;
+            setBase(0, null);
             return upload(still, false);
           }
-          if (result.data.unchanged || result.data.rev === meta.rev) {
+          const same = result.data.rev === meta.rev && (!meta.base || result.data.writeId === meta.base);
+          if (result.data.unchanged || same) {
             if (changes > synced) return upload(still, false);
             setStatus('saved');
             return 'unchanged';
@@ -256,7 +281,7 @@
       adopt(code, remote) {
         applySave(remote.save);
         generation++;
-        meta = { code, rev: remote.rev, writeIds: [], savedAt: remote.savedAt };
+        meta = { code, rev: remote.rev, base: remote.writeId, writeIds: [], savedAt: remote.savedAt };
         changes = synced = 0;
         progress = false;
         writeMeta();

@@ -43,6 +43,9 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 - Gespeichert wird kurz nach jeder Bauaktion, beim Verlassen der Seite und regelmäßig, solange gespielt wird.
 - Beim Zurückkehren wird nachgesehen, ob ein anderes Gerät weitergebaut hat.
 - Wurde an zwei Geräten etwas geändert, fragt das Spiel, welcher Stand bleiben soll.
+- Speichern zwei Geräte fast im selben Moment, meldet der Speicherdienst manchmal beiden Erfolg.
+  Das unterlegene Gerät erkennt das beim nächsten Abgleich an der Kennung seines Stands und fragt
+  nach, wenn darin eigene Änderungen waren (geprüft werden die letzten 200 Speicherungen).
 - Wer den Link kennt, kann die Stadt öffnen und verändern. Ohne ihn lässt sie sich nicht wiederfinden.
 - Gespeichert wird der Spielstand unter dem SHA-256 des Codes, der Code selbst nicht.
 

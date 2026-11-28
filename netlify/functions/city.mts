@@ -9,9 +9,16 @@ import type { Config } from "@netlify/functions"
  * Jeder Stand hat eine Nummer `rev`. Geschrieben wird nur, wenn der Client auf dem
  * neuesten Stand aufbaut. Sonst antwortet die Funktion mit 409 und dem aktuellen Stand,
  * damit nie unbemerkt die Arbeit eines anderen Geräts überschrieben wird.
+ *
+ * Das bedingte Schreiben allein reicht dafür nicht: Bei fast gleichzeitigen Anfragen
+ * lässt Netlify Blobs manchmal beide durch. Dann tragen zwei Stände dieselbe Nummer.
+ * Darum zählt zusätzlich die Kennung `writeId` des Basisstands, und `earlier` hält die
+ * Kennungen der Vorgänger fest. So erkennt das unterlegene Gerät, dass sein Stand fehlt.
  */
 
-type City = { rev: number; savedAt: string; writeId: string; save: string }
+type City = { rev: number; savedAt: string; writeId: string; save: string; earlier?: string[] }
+
+const HISTORY = 200
 
 const MAX_SAVE = 120_000
 const CODE_RE = /^[A-HJ-NP-Z2-9]{24}$/
@@ -58,18 +65,23 @@ export default async (req: Request) => {
   if (req.method === "GET") {
     const city = (await store.get(key, { type: "json" })) as City | null
     if (!city) return json({ error: "none" }, 404)
-    const known = Number(new URL(req.url).searchParams.get("rev"))
-    return known === city.rev ? json({ rev: city.rev, unchanged: true }) : json(city)
+    const query = new URL(req.url).searchParams
+    const base = query.get("base")
+    const unchanged = Number(query.get("rev")) === city.rev && (!base || base === city.writeId)
+    return unchanged ? json({ rev: city.rev, unchanged: true }) : json(city)
   }
 
   const raw = await req.text()
   if (raw.length > MAX_SAVE * 1.5) return json({ error: "too-large" }, 413)
 
-  let baseRev: number, writeId: string, save: string
+  // baseId fehlt bei Seiten, die noch mit der früheren Fassung geöffnet sind
+  let baseRev: number, baseId: string | undefined, writeId: string, save: string
   try {
     const body = JSON.parse(raw)
     if (!Number.isInteger(body.baseRev) || body.baseRev < 0) throw new Error("baseRev")
     if (typeof body.writeId !== "string" || !WRITE_ID_RE.test(body.writeId)) throw new Error("writeId")
+    if (body.baseId != null && (typeof body.baseId !== "string" || !WRITE_ID_RE.test(body.baseId))) throw new Error("baseId")
+    baseId = body.baseId ?? undefined
     if (!isSave(body.save)) throw new Error("save")
     ;({ baseRev, writeId, save } = body)
   } catch {
@@ -80,9 +92,12 @@ export default async (req: Request) => {
   const city = current ? (current.data as City) : null
 
   if (!city && baseRev !== 0) return json({ error: "none" }, 404)
-  if (city && city.rev !== baseRev) return json({ error: "conflict", ...city }, 409)
+  if (city && (city.rev !== baseRev || (baseId && city.writeId !== baseId))) {
+    return json({ error: "conflict", ...city }, 409)
+  }
 
-  const next: City = { rev: baseRev + 1, savedAt: new Date().toISOString(), writeId, save }
+  const earlier = city ? [...(city.earlier ?? []), city.writeId].slice(-HISTORY) : []
+  const next: City = { rev: baseRev + 1, savedAt: new Date().toISOString(), writeId, save, earlier }
   // Ohne Versionskennung ließe sich nicht absichern, dass niemand dazwischenkommt:
   // Die Bibliothek würde dann stillschweigend ohne Bedingung schreiben.
   if (current && !current.etag) return json({ error: "no-etag" }, 503)

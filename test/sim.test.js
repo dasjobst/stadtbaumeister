@@ -51,6 +51,8 @@ test('Speichern und Laden ergibt denselben Verlauf', () => {
   const b = Sim.deserialize(text);
   for (let k = 0; k < 48; k++) { Sim.tick(a); Sim.tick(b); }
   assert.strictEqual(Sim.serialize(a), Sim.serialize(b));
+  // Laden verändert nichts, weder nach einem Monatswechsel noch bei einer neuen Stadt
+  for (const s of [a, Sim.create(7)]) assert.strictEqual(Sim.serialize(Sim.deserialize(Sim.serialize(s))), Sim.serialize(s));
 });
 
 test('Großes Gebäude: belegt alle Felder, kostet einmal, wird als Ganzes abgerissen', () => {

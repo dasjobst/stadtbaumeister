@@ -601,7 +601,8 @@
     const key = e.key.toLowerCase();
     if (PAN_KEYS[key]) { keys.add(key); e.preventDefault(); return; }
     if (e.code === 'Space') { e.preventDefault(); setSpeed(speed ? 0 : 1); return; }
-    const found = TOOLS.find((t) => t.key.toLowerCase() === (key === 'escape' ? 'esc' : key));
+    // Nicht jedes Werkzeug hat eine Kurztaste
+    const found = TOOLS.find((t) => t.key?.toLowerCase() === (key === 'escape' ? 'esc' : key));
     if (!found) return;
     selectTool(found);
     showCategory(found.category && window.innerWidth >= 760 ? found.category : null);

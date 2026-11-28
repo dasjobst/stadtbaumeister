@@ -177,8 +177,9 @@ async function main() {
     const put = (writeId) => call('/api/city', {
       method: 'PUT', headers, body: JSON.stringify({ baseRev: rev, writeId, save: Sim.serialize(pc.state) })
     });
-    // Netlify prüft und schreibt in einem Schritt, der lokale Testserver nicht.
-    // Darum lesen beide gleichzeitig, aber die Schreibzugriffe laufen nacheinander.
+    // Der günstige Fall, dass der Speicherdienst die Bedingung durchsetzt (den anderen prüfen
+    // die Tests "Doppelter Erfolg"). Der lokale Testserver prüft und schreibt nicht in einem
+    // Schritt, darum lesen beide gleichzeitig, aber die Schreibzugriffe laufen nacheinander.
     const realFetch = globalThis.fetch;
     let writes = Promise.resolve();
     const conditions = [];
@@ -275,6 +276,141 @@ async function main() {
     assert.strictEqual(phone.sync.status, 'off');
     assert.strictEqual(phone.sync.code, null);
     assert.strictEqual(phone.roads(), roadsBefore);
+  });
+
+  // So verhält sich der echte Dienst bei fast gleichzeitigem Speichern oft: Beide Anfragen
+  // lesen denselben Stand, und beide bedingten Schreibzugriffe gelingen.
+  async function collide(first, second) {
+    const realFetch = globalThis.fetch;
+    let arrived = 0;
+    let open;
+    const both = new Promise((done) => { open = done; });
+    let writes = Promise.resolve();
+    globalThis.fetch = async (target, init = {}) => {
+      if (String(init.method).toUpperCase() !== 'PUT') return realFetch(target, init);
+      if (++arrived === 2) open();
+      await both;
+      const headers = new Headers(init.headers);
+      headers.delete('if-match');
+      const run = writes.then(() => realFetch(target, { ...init, headers }));
+      writes = run.catch(() => {});
+      return run;
+    };
+    try { return await Promise.all([first(), second()]); }
+    finally { globalThis.fetch = realFetch; }
+  }
+
+  const online = async (d) => (await call('/api/city', { headers: { authorization: `Bearer ${d.sync.code}` } })).json();
+
+  // Zwei Geräte mit derselben Online-Stadt
+  async function pair() {
+    const a = device('A', 51);
+    const b = device('B', 52);
+    a.build();
+    await a.sync.enable();
+    b.sync.adopt(a.sync.code, await b.sync.fetchCity(a.sync.code));
+    return [a, b];
+  }
+
+  // Beide speichern im selben Moment und bekommen eine Erfolgsmeldung
+  async function doubleSuccess(a, b) {
+    assert.deepStrictEqual(await collide(() => a.sync.save(), () => b.sync.save()), ['saved', 'saved']);
+    const { save } = await online(a);
+    const winner = save === Sim.serialize(a.state) ? a : b;
+    assert.strictEqual(save, Sim.serialize(winner.state));
+    return [winner, winner === a ? b : a];
+  }
+
+  await test('Doppelter Erfolg: Das unterlegene Gerät merkt es beim Nachsehen und fragt, auch nach Neuladen', async () => {
+    const [a, b] = await pair();
+    a.build(); b.build(); b.build();
+    const [winner, loser] = await doubleSuccess(a, b);
+    loser.start();
+    assert.strictEqual(await loser.sync.check(), 'adopted');
+    assert.strictEqual(loser.asked.length, 1);
+    assert.strictEqual(Sim.serialize(loser.state), Sim.serialize(winner.state));
+    assert.strictEqual(await winner.sync.check(), 'unchanged');
+    assert.deepStrictEqual(winner.asked, []);
+  });
+
+  await test('Doppelter Erfolg: Das nächste Speichern überschreibt nicht, sondern fragt', async () => {
+    const [a, b] = await pair();
+    a.build(); b.build(); b.build();
+    const [winner, loser] = await doubleSuccess(a, b);
+    const kept = Sim.serialize(winner.state);
+    loser.wait(); // nur Zeit ist vergangen
+    let onlineWhenAsked;
+    loser.answer = 'local';
+    const ask = loser.asked.push.bind(loser.asked);
+    loser.asked.push = (rev) => { onlineWhenAsked = online(loser); return ask(rev); };
+    assert.strictEqual(await loser.sync.save(), 'saved');
+    assert.strictEqual(loser.asked.length, 1);
+    assert.strictEqual((await onlineWhenAsked).save, kept);
+    assert.strictEqual((await online(loser)).save, Sim.serialize(loser.state));
+    // Die Wahl gilt: Das andere Gerät übernimmt sie ohne zweite Rückfrage
+    assert.strictEqual(await winner.sync.check(), 'adopted');
+    assert.deepStrictEqual(winner.asked, []);
+  });
+
+  await test('Doppelter Erfolg: auch wenn das andere Gerät schon weitergespeichert hat', async () => {
+    const [a, b] = await pair();
+    a.build(); b.build(); b.build();
+    const [winner, loser] = await doubleSuccess(a, b);
+    for (let i = 0; i < 3; i++) { winner.build(); assert.strictEqual(await winner.sync.save(), 'saved'); }
+    assert.strictEqual(await loser.sync.check(), 'adopted');
+    assert.strictEqual(loser.asked.length, 1);
+    assert.deepStrictEqual(winner.asked, []);
+  });
+
+  await test('Doppelter Erfolg: Ging nur Spielzeit verloren, wird nicht gefragt', async () => {
+    const [a, b] = await pair();
+    let winner, loser;
+    // Reihenfolge der Schreibzugriffe ist offen: so lange, bis das untätige Gerät unterliegt
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const [idle, builder] = attempt % 2 ? [b, a] : [a, b];
+      idle.wait();
+      builder.build();
+      [winner, loser] = await doubleSuccess(idle, builder);
+      if (loser === idle) break;
+      assert.strictEqual(await loser.sync.check(), 'adopted'); // Bauender unterlag: aufräumen
+      loser.asked.length = 0;
+    }
+    loser.asked.length = 0;
+    assert.strictEqual(await loser.sync.check(), 'adopted');
+    assert.deepStrictEqual(loser.asked, []);
+    assert.strictEqual(Sim.serialize(loser.state), Sim.serialize(winner.state));
+  });
+
+  await test('Weiterbauen auf dem eigenen Stand löst keine Rückfrage aus', async () => {
+    const [a, b] = await pair();
+    a.build();
+    await a.sync.save();
+    await b.sync.check();
+    for (let i = 0; i < 4; i++) { b.build(); await b.sync.save(); }
+    assert.strictEqual(await a.sync.check(), 'adopted');
+    assert.deepStrictEqual(a.asked, []);
+    assert.deepStrictEqual(b.asked, []);
+  });
+
+  await test('Online-Stand und Gerät aus der Zeit ohne Speicher-Kennung funktionieren weiter', async () => {
+    const [a, b] = await pair();
+    const headers = { authorization: `Bearer ${a.sync.code}` };
+    const { rev } = await online(a);
+    // Alte, noch geöffnete Seite: schickt keine Kennung des Basisstands
+    const reply = await call('/api/city', {
+      method: 'PUT', headers, body: JSON.stringify({ baseRev: rev, writeId: 'eeeeeeeeeeee', save: Sim.serialize(a.state) })
+    });
+    assert.strictEqual(reply.status, 200);
+    // Altes Gerät: in seinen Merkdaten fehlt die Kennung
+    const meta = JSON.parse(b.storage.getItem(CloudSync.META_KEY));
+    delete meta.base;
+    delete meta.baseCarried;
+    b.storage.setItem(CloudSync.META_KEY, JSON.stringify(meta));
+    b.start();
+    assert.strictEqual(await b.sync.check(), 'adopted');
+    b.build();
+    assert.strictEqual(await b.sync.save(), 'saved');
+    assert.deepStrictEqual(b.asked, []);
   });
 
   await server.stop();

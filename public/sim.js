@@ -255,7 +255,7 @@
       pollution: floats(), crime: floats(), value: floats(), leisure: floats(),
       traffic: floats(), congestion: floats(), transit: floats(),
       stats: {},
-      budget: { income: 0, upkeep: 0 }
+      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0 }
     };
     generateTerrain(s);
     recompute(s);
@@ -1008,7 +1008,7 @@
     s.disasters = d.disasters === true;
     s.sandbox = d.sandbox === true;
     const budget = d.budget || {};
-    s.budget = { income: Number(budget.income) || 0, upkeep: Number(budget.upkeep) || 0 };
+    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin'].map((k) => [k, Number(budget[k]) || 0]));
 
     // Früher gab es 3 Ausbaustufen: auf die jetzigen 5 übertragen
     if (old) s.level.forEach((level, i) => { s.level[i] = [0, 1, 3, 4][level]; });
