@@ -113,7 +113,7 @@
     }
 
     // Größen für Gebäude mit n × n Feldern; `extra` ist die Höhe über dem Grundstück
-    const HEIGHTS = { [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125 };
+    const HEIGHTS = { [T.STATION]: 124, [T.HOSPITAL]: 124, [T.HARBOR]: 124, [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125 };
     const groundSize = (n) => (n === 1 ? GROUND : { w: n * 64 + 16, h: n * 32 + 28, x: n * 32 + 8, y: n * 16 + 14 });
     function solidSize(what) {
       const n = what.size || 1;
@@ -272,7 +272,13 @@
       if (s.work[i] && type !== T.OFFSHORE) return sprite(`B${size}`, { kind: 'site', level: 3, size, variant: 0 }, night);
       const powered = s.powered[i] === 1;
       const look = type === T.PARK ? variant : 0;
-      return sprite(`k${type}.${look}.${powered ? 1 : 0}`, { kind: 'civic', type, size, variant: look, powered }, night);
+      // Zusammengelegte Gebäude bauen sich um: Haupthaus oder Flügel, mit Übergängen zu den Nachbarn
+    const unit = s.tier[i] ? Sim.unitLook(s, Sim.anchorOf(s, i)) : null;
+    const shape = unit
+      ? `${unit.tier}${unit.lead ? 'h' : 'f'}${['east', 'west', 'north', 'south'].map((side) => (unit[side] ? 1 : 0)).join('')}`
+      : '';
+    return sprite(`k${type}.${look}.${powered ? 1 : 0}.${shape}`,
+      { kind: 'civic', type, size, variant: look, powered, look: unit }, night);
     }
 
     const leafyRoad = (s, i) => s.terrain[i] !== TERRAIN.WATER && s.type[i] === T.ROAD &&
@@ -295,7 +301,11 @@
     function updateShadows(s) {
       let hash = (s.seed | 0) ^ (s.policies << 20);
       for (let i = 0; i < s.type.length; i++) {
-        const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0) + (leafyRoad(s, i) ? 2 : 0);
+        // Ändert sich eine Großanlage, ändern sich auch die Umrisse ihrer Gebäude
+      const unit = s.tier[i] ? s.tier[i] * 2 + (s.groups.get(s.unit[i]).lead === s.unit[i] ? 1 : 0) +
+        s.groups.get(s.unit[i]).members.length * 8 : 0;
+      const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0) + (leafyRoad(s, i) ? 2 : 0) +
+        unit * 16384;
         hash = (Math.imul(hash, 31) + state + s.style[i] * 65536) | 0;
       }
       if (hash === shadeKey) return;
@@ -375,14 +385,17 @@
       ctx.globalAlpha = 1;
     }
 
-    function drawRotor(hubX, hubY, time, seed, night) {
-      const turn = time / 520 + seed;
+    function drawRotor(hubX, hubY, time, seed, night, scale = 1) {
+      // Große Räder drehen sich gemächlicher
+      const turn = time / (520 * scale) + seed;
       for (let k = 0; k < 3; k++) {
         const a = turn + (k * Math.PI * 2) / 3;
         const dx = Math.cos(a), dy = Math.sin(a);
         poly([
-          [hubX - dy * 1.5, hubY + dx * 1.5], [hubX + dx * 9 - dy * 2.4, hubY + dy * 9 + dx * 2.4],
-          [hubX + dx * 25, hubY + dy * 25], [hubX + dx * 4 + dy * 1.1, hubY + dy * 4 - dx * 1.1]
+          [hubX - dy * 1.5, hubY + dx * 1.5],
+          [hubX + (dx * 9 - dy * 2.4) * scale, hubY + (dy * 9 + dx * 2.4) * scale],
+          [hubX + dx * 25 * scale, hubY + dy * 25 * scale],
+          [hubX + (dx * 4 + dy * 1.1) * scale, hubY + (dy * 4 - dx * 1.1) * scale]
         ], night ? '#6c7690' : '#f4f6f7', 'rgba(90,102,110,.7)');
       }
       ctx.fillStyle = '#7b858c';
@@ -675,6 +688,7 @@
 
     function overlayColor(s, i, overlay) {
       const type = s.type[i];
+      if (overlay === 'rail') return railColor(s, i);
       const heat = (v, rgb) => (v > 0.02 ? `rgba(${rgb},${Math.min(0.85, 0.12 + v * 0.75)})` : null);
       if (overlay === 'transit') {
         if (!Sim.isZone(type)) return null;
@@ -703,6 +717,105 @@
       const cover = OVERLAY_COVER[overlay];
       if (cover) return s[cover][i] ? 'rgba(90,150,255,.45)' : 'rgba(20,20,30,.3)';
       return null;
+    }
+
+    /* ---------- Bahnnetz und Nachbarstädte ---------- */
+    // Gleisfelder, deren Netz zu einem Bahnhof und weiter (zum Rand oder zum nächsten) führt.
+    // Einmal je Bild auffrischen; gerechnet wird nur, wenn sich am Netz etwas geändert hat
+    let railKey = '', railGood = new Set();
+    function refreshRails(s) {
+      let hash = s.type.length;
+      for (let i = 0; i < s.type.length; i++) {
+        if (Sim.isRail(s.type[i]) || s.type[i] === T.STATION) hash = (Math.imul(hash, 31) + i * 64 + s.type[i] + s.active[i] * 40) | 0;
+      }
+      const key = `${s.seed}.${hash}`;
+      if (key === railKey) return;
+      railKey = key;
+      railGood = new Set();
+      const n = s.size, seen = new Set();
+      const around = (i) => [i % n > 0 ? i - 1 : -1, i % n < n - 1 ? i + 1 : -1, i - n, i + n].filter((j) => j >= 0 && j < n * n);
+      for (let start = 0; start < n * n; start++) {
+        if (!Sim.isRail(s.type[start]) || seen.has(start)) continue;
+        const net = [start], stations = new Set();
+        let edge = false;
+        seen.add(start);
+        for (let h = 0; h < net.length; h++) {
+          const i = net[h], x = i % n, y = (i / n) | 0;
+          if (x === 0 || y === 0 || x === n - 1 || y === n - 1) edge = true;
+          for (const j of around(i)) {
+            if (s.type[j] === T.STATION && s.active[j]) stations.add(s.unit[j]);
+            if (Sim.isRail(s.type[j]) && !seen.has(j)) { seen.add(j); net.push(j); }
+          }
+        }
+        if (stations.size && (edge || stations.size > 1)) for (const i of net) railGood.add(i);
+      }
+    }
+
+    function railColor(s, i) {
+      const type = s.type[i];
+      if (Sim.isRail(type)) return railGood.has(i) ? 'rgba(60,220,110,.75)' : 'rgba(245,165,40,.8)';
+      if (type === T.STATION) return s.active[i] ? 'rgba(80,150,255,.7)' : 'rgba(235,60,45,.75)';
+      return null;
+    }
+
+    const ARROWS = { north: '↗', east: '↘', south: '↙', west: '↖' };
+
+    function tag(x, y, text, k, fill, ink = '#ffffff') {
+      ctx.font = `bold ${12 * k}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const w = ctx.measureText(text).width + 14 * k, h = 20 * k;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.roundRect(x - w / 2, y - h / 2, w, h, 5 * k);
+      ctx.fill();
+      ctx.fillStyle = ink;
+      ctx.fillText(text, x, y + 0.5 * k);
+    }
+
+    // Wegweiser zu den Nachbarstädten: dort, wo Straße oder Gleis die Karte verlassen
+    function drawSigns(s, wide) {
+      if (!s.links) return;
+      const k = 1 / Math.max(0.55, cam.zoom), mid = s.size >> 1, last = s.size - 1;
+      const middle = { north: mid, east: mid * s.size + last, south: last * s.size + mid, west: mid * s.size };
+      for (const partner of s.partners) {
+        const link = s.links.sides[partner.side];
+        const at = link.rail >= 0 ? link.rail : link.road;
+        const [cx, cy] = center(s.size, at >= 0 ? at : middle[partner.side]);
+        const how = [link.road >= 0 ? 'Straße' : '', link.rail >= 0 ? 'Bahn' : ''].filter(Boolean).join(' + ');
+        const text = `${ARROWS[partner.side]} ${partner.name}${how ? ` · ${how}` : wide ? ' · kein Anschluss' : ''}`;
+        ctx.globalAlpha = how || wide ? 1 : 0.62;
+        ctx.strokeStyle = 'rgba(20,28,38,.8)';
+        ctx.lineWidth = 2 * k;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy - 26 * k);
+        ctx.stroke();
+        tag(cx, cy - 34 * k, text, k, how ? 'rgba(22,108,66,.94)' : 'rgba(28,40,56,.9)');
+      }
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1;
+    }
+
+    // Der Name einer Großanlage steht einmal über allen ihren Gebäuden
+    function drawUnitNames(s, visible) {
+      if (cam.zoom <= 0.42) return;
+      const k = 1 / Math.max(0.7, cam.zoom);
+      for (const group of s.groups.values()) {
+        if (!group.tier) continue;
+        const half = (Sim.sizeOf(group.type) - 1) / 2;
+        let x = 0, y = 0;
+        for (const a of group.members) {
+          x += (a % s.size) + half;
+          y += ((a / s.size) | 0) + half;
+        }
+        x /= group.members.length;
+        y /= group.members.length;
+        const lift = { [T.AIRPORT]: 118, [T.STATION]: 108, [T.WIND]: 112, [T.SOLAR]: 40, [T.HOSPITAL]: 112,
+          [T.UNIVERSITY]: 128, [T.HARBOR]: 96 }[group.type] || 80;
+        const cx = (x - y) * HW, cy = (x + y + 1) * HH - lift;
+        if (visible(cx, cy)) tag(cx, cy, `★ ${group.name}`, k, 'rgba(224,168,46,.95)', '#231a06');
+      }
     }
 
     /* ---------- Riesenrad, Züge, Schiffe, Flugzeug ---------- */
@@ -835,6 +948,7 @@
         spriteScale = scale;
         resetPages();
       }
+      if (view.railHint || view.overlay === 'rail') refreshRails(s);
       const underground = view.underground;
       const night = Boolean(view.light.night) && !underground;
 
@@ -911,7 +1025,9 @@
         }
         const running = image && !s.work[i];
         if (running && type === T.WIND) {
-          drawRotor(cx + 1.5, cy - 52.5, time, s.variant[i], night);
+          // Im Windpark stehen höhere Anlagen mit längeren Flügeln
+        if (s.tier[i]) drawRotor(cx + 1.5, cy - 70.5, time, s.variant[i], night, 1.24);
+        else drawRotor(cx + 1.5, cy - 52.5, time, s.variant[i], night);
         } else if (image && type === T.OFFSHORE) {
           ArtEco.OFFSHORE_HUBS.forEach(([u, v, h], k) => {
             const [x, y] = iso(mx, cy, u, v, h);
@@ -961,7 +1077,7 @@
         if (needsPower && !s.powered[i] && !s.burning[i]) drawNoPower(mx, cy, time);
       }
 
-      if (view.plane) drawPlane(view.plane);
+      for (const plane of view.planes) drawPlane(plane);
 
       if (!underground && view.overlay === 'none') {
         drawSmog(s, time, nearby);
@@ -999,6 +1115,20 @@
             if (visible(cx, cy)) diamond(cx, cy, 0.96, color);
           }
         }
+      }
+
+      // Beim Bahnbau schimmert das Netz durch
+      if (view.railHint && view.overlay !== 'rail') {
+        ctx.globalAlpha = 0.6;
+        for (let i = 0; i < s.type.length; i++) {
+          const color = railColor(s, i);
+          if (color) diamond(...center(n, i), 0.55, color);
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (!underground) {
+        drawUnitNames(s, nearby);
+        drawSigns(s, view.overlay === 'rail' || view.railHint);
       }
 
       // Einzugsbereich beim Platzieren von Gebäuden mit Reichweite
@@ -1040,6 +1170,7 @@
     };
 
     function drawMinimap(s, mini, overlay, underground) {
+      if (overlay === 'rail') refreshRails(s);
       const m = mini.getContext('2d');
       const n = s.size, scale = mini.width / (2 * n);
       m.setTransform(1, 0, 0, 1, 0, 0);

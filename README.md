@@ -1,7 +1,7 @@
 # Stadtbaumeister
 
 Ein Städtebau-Spiel im Stil von SimCity, das direkt im Browser läuft. Das Ziel ist die
-**saubere Stadt**: mit U-Bahn, erneuerbarer Energie und moderner Umwelttechnik.
+**saubere Stadt**: mit U-Bahn, erneuerbarer Energie, moderner Umwelttechnik und Handel mit den Nachbarstädten.
 Ohne Build-Schritt; die Grafik entsteht vollständig per Code.
 
 ## So geht's
@@ -33,6 +33,48 @@ Stationen stehen an einer Straße und bringen ihr Tunnelstück mit. Tunnel (60 �
 150 €) laufen unter allem hindurch. Eine Station fährt, sobald per Tunnel eine zweite
 mindestens 5 Felder entfernt liegt. Sie nimmt Verkehr von den Straßen und bringt Fahrgeld.
 **U** zeigt den Untergrund; dort schüttet der Abriss Tunnel zu.
+
+## Nachbarstädte und Handel
+
+In jeder Himmelsrichtung liegt eine Nachbarstadt (Industriestadt, Windküste, Handelsmetropole,
+Ausflugsregion; welche wo liegt, hängt von der Karte ab). Ab der Stufe **Dorf** schließt man unter
+**Handel** Verträge: Strom beziehen oder übrigen Ökostrom verkaufen, Waren liefern, Müll abgeben oder
+verwerten, Gäste empfangen.
+
+- Eine **Straße** bis zum Kartenrand zählt, wenn mindestens 4 Gebäude daran hängen (Stärke 0,4).
+- Ein **Gleis** bis zum Rand zählt über einen **Bahnhof** mit Strom (Stärke 1, als Großanlage mehr).
+- **Überseehandel** braucht einen Hafen, dessen Gewässer bis zum Rand reicht.
+- **Flugverkehr** braucht einen Internationalen Flughafen.
+
+Beim Setzen eines Bahnhofs zeigt das Schild an der Maus, wohin das Gleis führt (oder wie weit der
+nächste Rand ist), welcher Nahverkehr in der Nähe liegt und ob eine Großanlage entsteht.
+Die Ansicht **Bahnnetz & Anschlüsse** färbt nützliche Gleise grün.
+
+## Großanlagen
+
+Gleiche Gebäude, die sich an einer Seite berühren, werden eine Einheit und **bauen sich um**: Das
+mittlere wird Haupthaus (etwa Bahnhofsportal mit Uhrturm, Hauptterminal mit Tower, Bettenturm), die
+übrigen werden Flügel mit eigener Aufgabe. Stehen sie bündig nebeneinander oder übereinander, laufen
+Hallen, Startbahn, Kai, Wege, Zäune und Übergänge durch. Nach einem Abriss baut sich der Rest zurück.
+Beschreibung, Statistik, Kartenbeschriftung und Einwohnerstimmen nennen die neue Anlage.
+
+| Gebäude | ab Anzahl |
+| --- | --- |
+| Bahnhof | 2 Hauptbahnhof · 3 Fernbahnknoten |
+| Flughafen | 2 Internationaler Flughafen · 3 Luftverkehrs-Drehkreuz |
+| Hafen | 2 Containerhafen · 3 Überseehafen |
+| Windrad | 4 Windpark |
+| Solarpark | 3 Solarfeld |
+| Krankenhaus | 2 Klinikum |
+| Universität | 2 Universitätscampus |
+
+## Statistik und Stimmen
+
+- **Ansehen** auf ein Gebäude zeigt seine Zahlen und den Verlauf der letzten 24 Monate.
+- **Stadtbericht → Gebäude** listet alle Gebäude nach Art; ein Klick führt zur Stelle auf der Karte.
+- **Stadtbericht → Stimmen** (oder ein Klick auf die Zufriedenheit) zeigt, wie sich die Zufriedenheit
+  zusammensetzt, worüber wie viele Menschen klagen, und Aussagen aus einzelnen Häusern.
+  Die Stimmen richten sich nach der Lage vor jedem Haus und wechseln alle 3 Monate.
 
 ## Umwelt
 
@@ -74,12 +116,15 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 
 | Datei | Inhalt |
 | --- | --- |
+| `public/region.js` | Großanlagen, Nachbarstädte und Handelsangebote |
 | `public/sim.js` | Spiellogik, läuft auch in Node |
+| `public/report.js` | Gebäudestatistik, Handelsübersicht, Stimmen der Einwohner |
 | `public/cloud.js` | Abgleich mit dem Online-Stand |
 | `public/art.js` | Zeichen-Bausteine, Straßen, Gleise, Natur, Baustellen |
 | `public/art-zones.js` | die 60 Bauarten der Zonengebäude |
 | `public/art-civic.js` | Verkehrs-, Freizeit- und Unterhaltungsbauten |
 | `public/art-eco.js` | U-Bahn-Station, saubere Energie und Umwelttechnik |
+| `public/art-units.js` | umgebaute Gebäude der Großanlagen |
 | `public/landscape.js` | Wiese, Wald, Ufer und Wasser |
 | `public/render.js` | Bildaufbau, Schatten, Nacht, Untergrund, Bewegtes |
 | `public/vehicles.js` | Autos, Menschen, Züge, U-Bahnen, Schiffe, Flugzeuge |
@@ -93,8 +138,9 @@ npm install
 npm test
 ```
 
-Getestet werden die Spielregeln (auch das Laden alter Spielstände) und zwei Geräte gegen die
-echte Server-Funktion (Node 24). Die Typ-Nummern in `sim.js` stehen in Spielständen: nur hinten anfügen.
+Getestet werden die Spielregeln (auch das Laden alter Spielstände), Statistiken und Stimmen sowie zwei
+Geräte gegen die echte Server-Funktion (Node 24). Die Typ-Nummern in `sim.js` und die Reihenfolge der
+Angebote in `region.js` stehen in Spielständen: nur hinten anfügen.
 `public/index.html` lässt sich auch direkt öffnen, dann ohne Online-Speichern.
 
 Ein Push nach `main` veröffentlicht die Seite über Netlify.

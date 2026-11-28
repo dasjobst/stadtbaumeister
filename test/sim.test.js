@@ -306,11 +306,12 @@ test('Sauberer Strom wird zuerst genutzt, Kohle springt nur ein, wenn er nicht r
 test('Batteriespeicher holen bis zu 30 % mehr aus Wind und Sonne', () => {
   const s = meadow();
   line(s, T.ROAD, 14, 34, 22);
-  for (let x = 14; x < 24; x++) put(s, x, 21, T.WIND);
+  // einzeln stehend, sonst bilden sie einen Windpark
+  for (let x = 14; x < 34; x += 2) put(s, x, 21, T.WIND);
   assert.strictEqual(s.stats.powerSupply, 550);
-  put(s, 26, 21, T.STORAGE);
+  put(s, 15, 21, T.STORAGE);
   assert.strictEqual(s.stats.powerSupply, 700);
-  put(s, 27, 21, T.STORAGE);
+  put(s, 17, 21, T.STORAGE);
   assert.strictEqual(s.stats.powerSupply, 715, 'mehr als 30 % geht nicht');
 });
 
@@ -486,6 +487,354 @@ test('Tunnel, Programme und Ziele bleiben beim Speichern erhalten; Unsinn wird a
   const headless = Sim.deserialize(text);
   headless.tube[at(18, 21)] = 0;
   assert.throws(() => Sim.deserialize(Sim.serialize(headless)), /beschädigt/);
+});
+
+/* ---------- Großanlagen, Fernanschlüsse und Handel ---------- */
+const sideOf = (s, id) => s.partners.find((p) => p.id === id).side;
+// Gerade Strecke vom Rand der Teststadt bis zum Kartenrand in der gewünschten Himmelsrichtung
+function toEdge(s, tool, side, x, y) {
+  const [dx, dy] = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] }[side];
+  for (; x >= 0 && y >= 0 && x < N && y < N; x += dx, y += dy) {
+    const i = at(x, y);
+    if (s.terrain[i] !== 1) s.terrain[i] = 0;
+    if (!Sim.isRoad(s.type[i]) && !Sim.isRail(s.type[i])) {
+      if (s.type[i] !== T.NONE) put(s, x, y, Sim.BULLDOZE);
+      put(s, x, y, tool);
+    }
+  }
+}
+// Straße von der Stadt zur Nachbarstadt: Norden/Süden bei x = 24, sonst am Ende der Hauptstraße
+const roadTo = (s, partner) => {
+  const side = sideOf(s, partner);
+  const [x, y] = { north: [24, 28], south: [24, 28], east: [40, 28], west: [13, 28] }[side];
+  toEdge(s, T.ROAD, side, x, y);
+  return side;
+};
+// Eine kleine Stadt mit Strom in der Mitte der Wiese
+function tradeTown(zone = T.IND, level = 3) {
+  const s = meadow();
+  line(s, T.ROAD, 13, 40, 28);
+  bigPower(s);
+  for (let y = 23; y <= 28; y++) put(s, 13, y, T.ROAD);
+  zones(s, zone, level, 16, 22, [26, 27, 29]);
+  zones(s, zone, level, 26, 38, [26, 27, 29]);
+  Sim.recompute(s);
+  return s;
+}
+// Bahnstrecke unterhalb der Stadt bis zum Kartenrand der gewünschten Richtung
+function railTo(s, partner) {
+  const side = sideOf(s, partner);
+  line(s, T.RAIL, 18, 30, 33);
+  const [x, y] = { north: [30, 33], south: [30, 33], east: [30, 33], west: [18, 33] }[side];
+  if (side === 'north') { line(s, T.RAIL, 30, 42, 33); toEdge(s, T.RAIL, side, 42, 32); } else toEdge(s, T.RAIL, side, x, y);
+  return side;
+}
+
+test('Nachbarstädte hängen nur vom Startwert der Karte ab', () => {
+  const names = (seed) => Sim.create(seed).partners.map((p) => `${p.side}:${p.id}:${p.name}`);
+  assert.deepStrictEqual(names(5), names(5));
+  assert.deepStrictEqual(Sim.create(5).partners.map((p) => p.id).sort(), ['coast', 'industry', 'metro', 'resort']);
+  assert.ok(new Set([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => names(seed).join())).size > 4, 'Karten unterscheiden sich');
+});
+
+test('Anschluss braucht eine Straße bis zum Rand, an der die Stadt hängt', () => {
+  const lonely = meadow();
+  const side = sideOf(lonely, 'metro');
+  toEdge(lonely, T.ROAD, side, 24, 24);
+  assert.strictEqual(Sim.linkStrength(lonely, 'metro'), 0, 'eine einsame Straße genügt nicht');
+  assert.strictEqual(lonely.links.sides[side].roadStub, true);
+  const s = tradeTown();
+  assert.strictEqual(Sim.linkStrength(s, 'metro'), 0);
+  roadTo(s, 'metro');
+  assert.strictEqual(Sim.linkStrength(s, 'metro'), Sim.Region.ROAD_STRENGTH);
+});
+
+test('Die Bahn zählt erst über einen Bahnhof mit Strom, dann zählt sie mehr als die Straße', () => {
+  const s = tradeTown();
+  const side = railTo(s, 'metro');
+  assert.strictEqual(Sim.linkStrength(s, 'metro'), 0);
+  assert.strictEqual(s.links.sides[side].railStub, true, 'Gleis ohne Bahnhof');
+  put(s, 20, 31, T.STATION);
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.ok(s.active[at(20, 31)], 'Bahnhof fährt');
+  assert.strictEqual(Sim.linkStrength(s, 'metro'), 1);
+  assert.ok(s.railRiders[at(20, 31)] > 0, 'der Bahnhof hat Fahrgäste');
+});
+
+test('Aneinandergebaute Bahnhöfe werden zum Hauptbahnhof', () => {
+  const s = tradeTown(T.RES);
+  const side = railTo(s, 'metro');
+  assert.strictEqual(put(s, 20, 31, T.STATION).formed, '');
+  const preview = Sim.sitePreview(s, 22, 31, T.STATION);
+  assert.strictEqual(preview.name, 'Hauptbahnhof');
+  assert.strictEqual(preview.upgrade, true);
+  assert.strictEqual(preview.track, true);
+  assert.ok(preview.sides.includes(side));
+  const single = s.stats.boostCom;
+  assert.strictEqual(put(s, 22, 31, T.STATION).formed, 'Hauptbahnhof');
+  assert.strictEqual(s.tier[at(20, 31)], 1);
+  assert.strictEqual(s.tier[at(23, 32)], 1);
+  assert.ok(s.stats.boostCom > single * 2, 'mehr als zwei einzelne Bahnhöfe');
+  assert.strictEqual(Sim.linkStrength(s, 'metro'), 1.5);
+  assert.ok(Math.abs(Sim.upkeepOf(s, at(20, 31)) - 45 * 0.9) < 1e-9);
+  // Ein dritter Bahnhof macht daraus einen Fernbahnknoten, Abriss nimmt die Stufe wieder
+  assert.strictEqual(put(s, 24, 31, T.STATION).formed, 'Fernbahnknoten');
+  put(s, 24, 31, Sim.BULLDOZE);
+  put(s, 22, 31, Sim.BULLDOZE);
+  assert.strictEqual(s.tier[at(20, 31)], 0);
+  assert.strictEqual(Sim.upkeepOf(s, at(20, 31)), 45);
+});
+
+test('Die Standortprüfung nennt Gleisanschluss oder den nächsten Kartenrand', () => {
+  const s = meadow();
+  const preview = Sim.sitePreview(s, 12, 30, T.STATION);
+  assert.strictEqual(preview.track, false);
+  assert.deepStrictEqual(preview.nearest, { side: 'west', distance: 12 });
+  assert.strictEqual(Sim.sitePreview(s, 20, 20, T.PARK), null);
+});
+
+test('Nur was sich berührt, wird zusammen; vier Windräder sind ein Windpark', () => {
+  const s = meadow();
+  put(s, 20, 20, T.STATION);
+  put(s, 24, 20, T.STATION);
+  assert.strictEqual(s.groups.size, 2);
+  line(s, T.ROAD, 14, 34, 30);
+  for (let x = 14; x < 17; x++) put(s, x, 29, T.WIND);
+  assert.strictEqual(s.stats.powerSupply, 165);
+  assert.strictEqual(put(s, 17, 29, T.WIND).formed, 'Windpark');
+  assert.strictEqual(s.stats.powerSupply, 242);
+});
+
+test('Zwei Flughäfen werden international und öffnen den Flugverkehr', () => {
+  const s = tradeTown(T.RES, 4);
+  put(s, 18, 35, T.AIRPORT);
+  line(s, T.ROAD, 13, 40, 32);
+  for (let y = 28; y <= 32; y++) put(s, 13, y, T.ROAD);
+  s.work.fill(0);
+  Sim.recompute(s);
+  const first = Sim.anchorOf(s, at(18, 35));
+  assert.ok(s.active[first], 'Flughafen hat Strom');
+  assert.strictEqual(Sim.linkStrength(s, 'air'), 0, 'ein Regionalflughafen genügt nicht');
+  const one = Sim.ticketsOf(s, first);
+  assert.strictEqual(put(s, 22, 35, T.AIRPORT).formed, 'Internationaler Flughafen');
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.strictEqual(Sim.linkStrength(s, 'air'), 1);
+  assert.ok(Sim.ticketsOf(s, first) > one * 1.2);
+  assert.ok(s.flow[first] > 0, 'Passagiere');
+});
+
+test('Seehandel braucht einen Hafen mit Wasserweg bis zum Kartenrand', () => {
+  const s = tradeTown();
+  for (let y = 30; y <= 45; y++) for (let x = 10; x <= 45; x++) s.terrain[at(x, y)] = 0;
+  for (let x = 20; x <= 26; x++) s.terrain[at(x, 33)] = 1;
+  assert.ok(put(s, 22, 31, T.HARBOR).built);
+  assert.strictEqual(Sim.linkStrength(s, 'sea', false), 0, 'nur ein Teich');
+  for (let y = 33; y < N; y++) s.terrain[at(26, y)] = 1;
+  Sim.recompute(s);
+  assert.strictEqual(Sim.linkStrength(s, 'sea', false), 1);
+});
+
+test('Warenexport bringt Geld und Nachfrage, aber nie mehr, als die Industrie herstellt', () => {
+  const s = tradeTown();
+  const before = { demand: s.stats.boostInd, income: Sim.computeBudget(s).income };
+  assert.strictEqual(Sim.setDeal(s, 'goodsMetro', true), true);
+  assert.strictEqual(s.stats.deals.goodsMetro, undefined, 'ohne Anschluss ruht der Vertrag');
+  roadTo(s, 'metro');
+  const deal = s.stats.deals.goodsMetro;
+  assert.strictEqual(deal.units, Math.min(Math.round(600 * 0.4), s.stats.indJobs));
+  assert.ok(Math.abs(deal.money - deal.units * 0.12) < 1e-9);
+  assert.strictEqual(Sim.computeBudget(s).trade, Math.round(deal.money));
+  assert.ok(Sim.computeBudget(s).income > before.income);
+  assert.ok(s.stats.boostInd > before.demand);
+  Sim.setDeal(s, 'goodsMetro', false);
+  assert.strictEqual(Sim.computeBudget(s).trade, 0);
+});
+
+test('Zugekaufter Strom versorgt die Stadt, kostet nach Verbrauch und kommt nach eigenem Ökostrom', () => {
+  const s = meadow();
+  line(s, T.ROAD, 13, 40, 28);
+  zones(s, T.RES, 2, 18, 22, [26, 27, 29]);
+  Sim.recompute(s);
+  roadTo(s, 'coast');
+  assert.ok(s.stats.dark > 0);
+  Sim.setDeal(s, 'greenIn', true);
+  assert.strictEqual(s.stats.dark, 0, 'der Strom kommt über die Fernstraße');
+  const full = s.stats.deals.greenIn;
+  assert.ok(Math.abs(full.units - s.stats.powerDemand) <= 1, `${full.units} / ${s.stats.powerDemand}`);
+  assert.ok(full.money < 0);
+  assert.strictEqual(Sim.computeBudget(s).imports, Math.round(-full.money));
+  assert.strictEqual(s.stats.renewable, 1);
+  for (let x = 28; x < 32; x++) put(s, x, 27, T.WIND);
+  assert.ok(s.stats.deals.greenIn.units < full.units, 'eigene Windräder zuerst');
+});
+
+test('Gekaufter Kohlestrom zählt in der CO₂-Bilanz', () => {
+  const s = tradeTown(T.RES, 2);
+  put(s, 11, 21, Sim.BULLDOZE);
+  roadTo(s, 'industry');
+  Sim.setDeal(s, 'coalIn', true);
+  assert.ok(s.stats.coalUsed > 0);
+  assert.ok(s.stats.eco.sources.power > 0);
+  assert.ok(s.stats.renewable < 0.1);
+});
+
+test('Verkauft wird nur übriger Ökostrom, und nur dafür zu bauen lohnt sich nicht', () => {
+  const s = tradeTown(T.RES, 1);
+  roadTo(s, 'industry');
+  Sim.setDeal(s, 'greenOut', true);
+  assert.strictEqual(s.stats.deals.greenOut, undefined, 'Gasstrom ist nicht grün');
+  for (let x = 28; x < 40; x += 2) put(s, x, 30, T.WIND);
+  const deal = s.stats.deals.greenOut;
+  assert.ok(deal && deal.units > 0);
+  const best = Math.max(...Sim.Region.OFFERS.filter((o) => o.kind === 'powerOut').map((o) => o.price));
+  // günstigster Unterhalt je Stromeinheit, auch als Großanlage und mit Batteriespeichern
+  const cost = (type, gain) => {
+    const b = Sim.BUILDINGS[type], storage = Sim.BUILDINGS[T.STORAGE];
+    const plain = b.upkeep / (b.power * gain);
+    if (!b.volatile) return plain;
+    const stored = b.power * gain * 0.3;
+    return Math.min(plain, (b.upkeep + (storage.upkeep * stored) / storage.storage) / (b.power * gain + stored));
+  };
+  for (const [type, gain] of [[T.WIND, 1.1], [T.SOLAR, 1.15], [T.OFFSHORE, 1], [T.HYDRO, 1], [T.GEOTHERMAL, 1]]) {
+    assert.ok(best < cost(type, gain), `${Sim.BUILDINGS[type].name}: ${cost(type, gain).toFixed(3)} € je Einheit`);
+  }
+});
+
+test('Müll lässt sich abgeben, fremder Müll nur mit freien Anlagen annehmen', () => {
+  const s = tradeTown(T.RES, 4);
+  assert.ok(s.stats.wasteNeed > 0);
+  roadTo(s, 'industry');
+  const need = s.stats.wasteNeed;
+  Sim.setDeal(s, 'wasteOut', true);
+  assert.ok(s.stats.wasteNeed < need);
+  assert.ok(s.stats.deals.wasteOut.money < 0);
+  roadTo(s, 'metro');
+  Sim.setDeal(s, 'wasteIn', true);
+  assert.strictEqual(s.stats.deals.wasteIn.units, 0, 'ohne freie Anlage nimmt niemand Müll an');
+});
+
+test('Gäste kommen nur zu Sehenswürdigkeiten', () => {
+  const s = tradeTown(T.RES, 3);
+  roadTo(s, 'resort');
+  Sim.setDeal(s, 'visitors', true);
+  assert.strictEqual(s.stats.deals.visitors.units, 0);
+  assert.ok(put(s, 30, 31, T.CINEMA).built);
+  line(s, T.ROAD, 28, 32, 32);
+  for (let y = 29; y <= 31; y++) put(s, 28, y, T.ROAD);
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.ok(s.stats.deals.visitors.units > 0);
+});
+
+test('Verträge gibt es erst ab dem Dorf', () => {
+  const s = tradeTown();
+  s.sandbox = false;
+  s.milestone = 0;
+  assert.strictEqual(Sim.setDeal(s, 'goodsMetro', true), false);
+  s.milestone = 1;
+  assert.strictEqual(Sim.setDeal(s, 'goodsMetro', true), true);
+});
+
+test('Gebäude führen einen Verlauf über höchstens 24 Monate', () => {
+  const s = tradeTown(T.RES, 3);
+  s.month = 40;
+  assert.ok(put(s, 24, 27, T.SCHOOL).built);
+  const school = at(24, 27);
+  assert.strictEqual(s.log.get(school).built, 40);
+  for (let k = 0; k < 30; k++) Sim.tick(s);
+  const entry = s.log.get(school);
+  assert.strictEqual(entry.values.length, 24);
+  assert.ok(entry.values[23] > 0, 'Einwohner in Reichweite');
+  assert.deepStrictEqual(Sim.deserialize(Sim.serialize(s)).log.get(school), entry);
+  put(s, 24, 27, Sim.BULLDOZE);
+  assert.strictEqual(s.log.has(school), false);
+});
+
+test('Spielstand der dritten Version wird übernommen, ohne neue Schonfrist', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'stadt-v3.json'), 'utf8');
+  const old = JSON.parse(text);
+  const s = Sim.deserialize(text);
+  for (const key of ['money', 'grace', 'policies', 'goals', 'month']) assert.strictEqual(s[key], old[key], key);
+  assert.strictEqual(s.trade, 0);
+  const pop = s.stats.pop;
+  assert.ok(pop > 5000, `Einwohner ${pop}`);
+  for (let k = 0; k < 24; k++) Sim.tick(s);
+  assert.ok(s.stats.pop > pop * 0.97, `${pop} -> ${s.stats.pop}`);
+  assert.ok(s.money > old.money * 0.9);
+});
+
+test('Verträge bleiben gespeichert; kaputte Angaben werden abgelehnt', () => {
+  const s = tradeTown();
+  Sim.setDeal(s, 'goodsMetro', true);
+  Sim.setDeal(s, 'cruise', true);
+  const text = Sim.serialize(s);
+  assert.strictEqual(Sim.deserialize(text).trade, s.trade);
+  assert.strictEqual(Sim.serialize(Sim.deserialize(text)), text);
+  for (const change of [{ trade: -1 }, { trade: 1 << 13 }, { log: 'x' }, { log: [[1.5, 0]] }, { log: [[-3, 0]] },
+    { log: [[5, 0, ...new Array(40).fill(1)]] }, { log: new Array(500).fill([1, 0]) }]) {
+    assert.throws(() => Sim.deserialize(JSON.stringify({ ...JSON.parse(text), ...change })), /beschädigt/,
+      JSON.stringify(change).slice(0, 60));
+  }
+});
+
+test('Die Zufriedenheit setzt sich genau aus den genannten Gründen zusammen', () => {
+  const s = Sim.deserialize(fs.readFileSync(path.join(__dirname, 'fixtures', 'stadt-v3.json'), 'utf8'));
+  const sum = s.stats.moods.reduce((a, m) => a + m.points, Sim.MOOD_BASE);
+  assert.strictEqual(s.stats.happiness, Math.round(Math.max(0, Math.min(100, sum))));
+});
+
+test('Auch mit vollem Gebäudeverlauf passt der Spielstand in den Online-Speicher', () => {
+  // Schlimmster Fall: sehr bunte Karte und 400 Gebäude mit je 24 großen Werten
+  const s = meadow();
+  for (let i = 0; i < s.type.length; i++) {
+    s.type[i] = i % 2 ? T.WIND : T.RES;
+    s.level[i] = i % 2 ? 0 : 1 + (i % 5);
+    s.style[i] = i % 2 ? 0 : i % 23;
+    s.variant[i] = (i * 97) % 256;
+    s.terrain[i] = i % 3 === 0 ? 2 : 0;
+  }
+  for (let a = 1; s.log.size < 400; a += 2) {
+    s.log.set(a, { type: T.WIND, built: 12000, values: new Array(24).fill(99999) });
+  }
+  const text = Sim.serialize(s);
+  const limit = Number(/const MAX_SAVE = ([\d_]+)/.exec(
+    fs.readFileSync(path.join(__dirname, '..', 'netlify', 'functions', 'city.mts'), 'utf8'))[1].replace(/_/g, ''));
+  assert.ok(text.length < limit, `${text.length} Zeichen, erlaubt ${limit}`);
+  assert.strictEqual(Sim.deserialize(text).log.size, 400);
+});
+
+test('In einer Großanlage steht das Haupthaus in der Mitte, die Flügel kennen ihre Nachbarn', () => {
+  const s = meadow();
+  put(s, 20, 20, T.STATION);
+  const none = { tier: 0, lead: false, east: false, west: false, north: false, south: false };
+  assert.deepStrictEqual(Sim.unitLook(s, at(20, 20)), none);
+  put(s, 22, 20, T.STATION);
+  put(s, 24, 20, T.STATION);
+  assert.deepStrictEqual([20, 22, 24].map((x) => Sim.unitLook(s, at(x, 20))), [
+    { tier: 2, lead: false, east: true, west: false, north: false, south: false },
+    { tier: 2, lead: true, east: true, west: true, north: false, south: false },
+    { tier: 2, lead: false, east: false, west: true, north: false, south: false }
+  ]);
+  // Übereinander gebaut; versetzt anstoßende Gebäude gehören dazu, bekommen aber keinen Übergang
+  put(s, 30, 30, T.HOSPITAL);
+  put(s, 30, 32, T.HOSPITAL);
+  assert.strictEqual(Sim.unitLook(s, at(30, 30)).south, true);
+  assert.strictEqual(Sim.unitLook(s, at(30, 32)).north, true);
+  put(s, 14, 36, T.HOSPITAL);
+  put(s, 16, 37, T.HOSPITAL);
+  const shifted = Sim.unitLook(s, at(14, 36));
+  assert.strictEqual(shifted.tier, 1);
+  assert.strictEqual(shifted.east || shifted.south, false);
+  // Genau ein Haupthaus je Anlage
+  for (const group of s.groups.values()) {
+    assert.strictEqual(group.members.filter((a) => Sim.unitLook(s, a).lead).length, group.tier ? 1 : 0);
+  }
+  // Nach dem Abriss sieht der Rest wieder wie ein einzelnes Gebäude aus
+  put(s, 20, 20, Sim.BULLDOZE);
+  put(s, 24, 20, Sim.BULLDOZE);
+  assert.deepStrictEqual(Sim.unitLook(s, at(22, 20)), none);
 });
 
 if (failed) process.exitCode = 1;

@@ -111,6 +111,54 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
 #ecoGoals span { font-size: 11px; color: #b8c6d2; }
 #dialog .check select { margin-left: 4px; }
 
+/* Zufriedenheit ist anklickbar */
+button.statButton { background: none; border-color: transparent; text-align: left; padding: 1px 5px; align-items: flex-start; }
+button.statButton:hover { background: #3a4c62; }
+button.statButton b { text-decoration: underline dotted rgba(255, 255, 255, .45); text-underline-offset: 3px; }
+
+/* Handel und Stadtbericht */
+#tools .panelButton { margin-top: 2px; border-color: rgba(224, 168, 46, .55); }
+#tools .panelButton .icon { width: 13px; text-align: center; line-height: 1; }
+.partners { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.partner { padding: 10px; border-radius: 8px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1); }
+.partner.connected { border-color: rgba(80, 200, 120, .6); }
+.partner header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.partner h3 { font-size: 15px; }
+.partner header span { font-size: 11px; color: #9fb0c0; }
+.modal .partner p { margin: 4px 0; font-size: 12px; color: #b8c6d2; }
+.modal .partner .strength { color: #82e08f; }
+.partner .show { font-size: 11px; padding: 3px 8px; margin: 2px 0 6px; }
+.checks { list-style: none; font-size: 12px; }
+.checks .ok { color: #82e08f; }
+.checks .open { color: #ffb3a8; }
+.partner .checks { margin: 4px 0; }
+.partner .program { margin: 5px 0 0; }
+.program small.now { color: #ffd166; }
+.tabs { display: flex; gap: 6px; margin: 10px 0; }
+.voice { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 8px 11px; border-left: 4px solid #45c06a; }
+.voice.mood-bad { border-left-color: #e4604c; }
+.voice q { display: block; font-size: 13px; }
+.voice span { display: block; margin-top: 3px; font-size: 11px; color: #9fb0c0; }
+.objects { margin-bottom: 4px; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+.objects summary { cursor: pointer; padding: 7px 10px; }
+.objects summary b { font-size: 13px; margin-right: 8px; }
+.objects summary span { font-size: 12px; color: #b8c6d2; }
+.objects .items { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 10px 10px; }
+.objects .items button { font-size: 12px; }
+#cityBody { margin-bottom: 12px; }
+
+#info .unit { font-size: 12px; margin: 4px 0; padding: 5px 7px; border-radius: 6px; background: rgba(224, 168, 46, .2); }
+#info .next { font-size: 12px; margin: 4px 0; color: #9fb0c0; }
+.chart { margin-top: 8px; }
+.chart figcaption { font-size: 12px; margin-bottom: 3px; }
+.chart svg { display: block; width: 100%; height: 46px; background: rgba(255, 255, 255, .05); border-radius: 4px; }
+.chart rect { fill: #6bb6f0; }
+.chart rect:hover { fill: #ffd166; }
+.chart small { font-size: 11px; color: #9fb0c0; }
+#info blockquote { margin-top: 10px; padding: 5px 8px; border-left: 3px solid #45c06a; font-size: 12px; }
+#info blockquote.mood-bad { border-left-color: #e4604c; }
+#info cite { display: block; margin-top: 2px; font-style: normal; font-size: 11px; color: #9fb0c0; }
+
 /* Auf mittleren Bildschirmen zeigt der Speicherknopf nur die Wolke, damit eine Zeile reicht */
 @media (max-width: 1440px) {
   #cloudLabel { display: none; }
@@ -202,7 +250,7 @@ button.level small { font-size: 10px; color: #9fb0c0; }
   position: fixed;
   right: 8px;
   top: var(--top, 76px);
-  max-height: calc(100% - var(--top, 76px) - 180px);
+  max-height: calc(100% - var(--top, 76px) - 222px);
   overflow-y: auto;
   width: 248px;
   padding: 10px 12px;
@@ -220,7 +268,8 @@ button.level small { font-size: 10px; color: #9fb0c0; }
   padding: 3px 8px;
   border-radius: 5px;
   font-size: 12px;
-  white-space: nowrap;
+  white-space: pre;
+  max-width: calc(100vw - 24px);
 }
 
 /* Meldungen */
@@ -326,6 +375,8 @@ input[type="text"] {
     overflow-x: auto;
   }
   #tools button { flex: none; }
+  /* Auf dem Handy stehen Handel und Stadtbericht vorne in der Leiste */
+  #tools .panelButton { order: -1; margin-top: 0; }
   #tools kbd, #tools .arrow { display: none; }
   #flyout {
     top: auto;

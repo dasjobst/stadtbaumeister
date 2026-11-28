@@ -18,7 +18,9 @@
       <span class="progress"><i id="rankBar"></i></span>
       <small id="rankNext"></small>
     </button>
-    <div class="stat"><span class="label">Zufriedenheit</span><b id="happy">–</b></div>
+    <button id="happyButton" class="stat statButton" type="button" title="Stimmen der Einwohner ansehen">
+      <span class="label">Zufriedenheit</span><b id="happy">–</b>
+    </button>
     <div class="stat"><span class="label">Strom</span><b id="power">–</b></div>
     <div class="stat demand" title="Nachfrage: Wohnen, Gewerbe, Industrie">
       <span class="label">Nachfrage</span>
@@ -55,6 +57,7 @@
       <option value="none">Normal</option>
       <option value="power">Strom</option>
       <option value="tunnel">Untergrund (U-Bahn)</option>
+      <option value="rail">Bahnnetz &amp; Anschlüsse</option>
       <option value="traffic">Verkehr</option>
       <option value="transit">Nahverkehr</option>
       <option value="leisure">Freizeit</option>
@@ -95,6 +98,7 @@
         <li>Mit den Einwohnern steigt die <b>Stadtstufe</b>. Sie schaltet neue Gebäude frei.</li>
       </ol>
       <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
+      <p>Straßen und Gleise bis zum Kartenrand führen zu den Nachbarstädten: Unter <b>Handel</b> schließt du Verträge. Gleiche Großbauten direkt nebeneinander werden eine Einheit, etwa ein Hauptbahnhof. Im <b>Stadtbericht</b> sprechen die Einwohner.</p>
       <p>Oben zeigt der <b>Öko-Index</b> CO₂, Ökostrom, Luft, Müll und Wasser. Dort findest du auch Förderprogramme und Umweltziele mit Prämien.</p>
       <p class="keys">
         Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
@@ -173,6 +177,27 @@
     </div>
   </div>
 
+  <div id="trade" class="modal" hidden>
+    <div class="box panel wide" role="dialog" aria-labelledby="tradeTitle">
+      <h2 id="tradeTitle">Handel mit anderen Städten</h2>
+      <p id="tradeSummary"></p>
+      <div id="tradePartners" class="partners"></div>
+      <button id="tradeClose" class="primary">Weiterbauen</button>
+    </div>
+  </div>
+
+  <div id="city" class="modal" hidden>
+    <div class="box panel wide" role="dialog" aria-labelledby="cityTitle">
+      <h2 id="cityTitle">Stadtbericht</h2>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="voices">Stimmen</button>
+        <button type="button" role="tab" data-tab="objects">Gebäude</button>
+      </div>
+      <div id="cityBody"></div>
+      <button id="cityClose" class="primary">Weiterbauen</button>
+    </div>
+  </div>
+
   <div id="levels" class="modal" hidden>
     <div class="box panel" role="dialog" aria-labelledby="levelsTitle">
       <h2 id="levelsTitle">Stadtstufen</h2>
@@ -210,12 +235,15 @@
     </div>
   </div>
 
+  <script src="region.js"></script>
   <script src="sim.js"></script>
+  <script src="report.js"></script>
   <script src="cloud.js"></script>
   <script src="art.js"></script>
   <script src="art-zones.js"></script>
   <script src="art-civic.js"></script>
   <script src="art-eco.js"></script>
+  <script src="art-units.js"></script>
   <script src="landscape.js"></script>
   <script src="render.js"></script>
   <script src="vehicles.js"></script>

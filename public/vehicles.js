@@ -21,14 +21,12 @@
     const metros = [];
     const trains = [];
     const boats = [];
-    let plane = null;
-    let nextPlane = 4000;
-    const frame = { cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), plane: null };
+    const flights = new Map(); // Flughafeneinheit -> { plane, next }
+    const frame = { cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), planes: [] };
 
     function reset() {
       cars.length = walkers.length = metros.length = trains.length = boats.length = 0;
-      plane = null;
-      nextPlane = 4000;
+      flights.clear();
     }
 
     const put = (map, key, item) => {
@@ -286,31 +284,38 @@
       }
     }
 
-    /* ---------- Flugzeug ---------- */
-    function updatePlane(s, dt, moving) {
-      let airport = -1;
+    /* ---------- Flugzeuge ---------- */
+    // Je Flughafeneinheit startet und landet ein Flugzeug; von großen Anlagen deutlich öfter
+    function updatePlanes(s, dt, moving) {
+      const homes = new Map();
       for (let i = 0; i < s.type.length; i++) {
-        if (s.type[i] === T.AIRPORT && !s.part[i] && s.active[i]) { airport = i; break; }
+        if (s.type[i] === T.AIRPORT && !s.part[i] && s.active[i] && !homes.has(s.unit[i])) homes.set(s.unit[i], i);
       }
-      if (airport < 0) { plane = null; return; }
-      if (!moving) return;
-      if (!plane) {
-        nextPlane -= dt;
-        if (nextPlane <= 0) {
-          plane = { age: 0, landing: Math.random() < 0.4 };
-          nextPlane = 9000 + Math.random() * 9000;
+      for (const unit of flights.keys()) if (!homes.has(unit)) flights.delete(unit);
+      for (const [unit, airport] of homes) {
+        if (!flights.has(unit)) flights.set(unit, { plane: null, next: 4000 });
+        const flight = flights.get(unit);
+        const pause = [1, 0.45, 0.25][s.tier[airport]];
+        if (!flight.plane) {
+          if (!moving) continue;
+          flight.next -= dt;
+          if (flight.next <= 0) {
+            flight.plane = { age: 0, landing: Math.random() < 0.4 };
+            flight.next = (9000 + Math.random() * 9000) * pause;
+          }
+          continue;
         }
-        return;
+        const plane = flight.plane;
+        if (moving) plane.age += dt;
+        const progress = plane.age / 11000;
+        if (progress >= 1) { flight.plane = null; continue; }
+        // Die Startbahn verläuft entlang der u-Achse
+        const flown = (plane.landing ? progress - 1 : progress) * 46;
+        const x = (airport % N) + 2 + flown + (plane.landing ? 0.8 : -0.8);
+        const y = ((airport / N) | 0) + 3.2;
+        const climb = Math.max(0, Math.abs(flown) - 2.5);
+        frame.planes.push({ x: (x - y) * 32, y: (x + y) * 16, height: 6 + Math.min(260, climb * climb * 1.1), angle: Math.PI / 4 });
       }
-      plane.age += dt;
-      const progress = plane.age / 11000;
-      if (progress >= 1) { plane = null; return; }
-      // Die Startbahn verläuft entlang der u-Achse
-      const flown = (plane.landing ? progress - 1 : progress) * 46;
-      const x = (airport % N) + 2 + flown + (plane.landing ? 0.8 : -0.8);
-      const y = ((airport / N) | 0) + 3.2;
-      const climb = Math.max(0, Math.abs(flown) - 2.5);
-      frame.plane = { x: (x - y) * 32, y: (x + y) * 16, height: 6 + Math.min(260, climb * climb * 1.1), angle: Math.PI / 4 };
     }
 
     // Liefert, was in diesem Bild zu sehen ist
@@ -320,7 +325,7 @@
       frame.metro.length = 0;
       frame.trains.clear();
       frame.boats.clear();
-      frame.plane = null;
+      frame.planes.length = 0;
       const roads = [];
       for (let i = 0; i < s.type.length; i++) if (root.Sim.isRoad(s.type[i])) roads.push(i);
       updateCars(s, dt, moving, roads);
@@ -328,7 +333,7 @@
       updateMetros(s, dt, moving);
       updateTrains(s, dt, moving);
       updateBoats(s, dt, moving);
-      updatePlane(s, dt, moving);
+      updatePlanes(s, dt, moving);
       return frame;
     }
 

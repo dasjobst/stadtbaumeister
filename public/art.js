@@ -556,7 +556,39 @@
     line(iso(-0.3, 0.3, 7), iso(-0.2, 0.14, 19), '#767b80', 2.4);
   }
 
-  function windSite() {
+  // Windrad eines Windparks: höher, mit roten Streifen und Schotterwegen zu den Nachbarn
+  function parkTurbine(powered, look) {
+    flat();
+    for (const [open, u0, v0, u1, v1] of [
+      [look.east, 0, -0.07, 0.5, 0.07], [look.west, -0.5, -0.07, 0, 0.07],
+      [look.south, -0.07, 0, 0.07, 0.5], [look.north, -0.07, -0.5, 0.07, 0]
+    ]) {
+      if (open) patch(u0, v0, u1, v1, '#c8bd9f');
+    }
+    ellipse(0, 0, 16, 8, '#b8b2a2');
+    ellipse(0, -0.8, 12, 6, '#d2ccbc');
+    raised();
+    castBox(0, 0, 0.07, 0.07, 70);
+    const g = ctx.createLinearGradient(-3.4, 0, 3.4, 0);
+    g.addColorStop(0, '#e9ecec');
+    g.addColorStop(0.4, '#ffffff');
+    g.addColorStop(1, '#a7afb4');
+    poly([[-3.2, 0], [3.2, 0], [1.4, -70], [-1.4, -70]], g);
+    for (const z of [50, 58]) poly([[-2, -z], [2, -z], [1.9, -z - 3.4], [-1.9, -z - 3.4]], '#d0432f');
+    box(0, 0, 0.12, 0.07, 4.2, [236, 238, 240], { z: 68, shadow: false });
+    // Im Haupthaus der Anlage steht das Umspannwerk
+    if (look.lead) {
+      box(-0.28, 0.28, 0.26, 0.2, 9, [214, 216, 208]);
+      box(-0.28, 0.28, 0.28, 0.22, 1.6, [70, 120, 92], { z: 9, shadow: false });
+      for (const u of [0.1, 0.26]) box(u, 0.32, 0.1, 0.1, 7, [112, 124, 132]);
+    }
+  }
+
+  function windSite(powered, variant, look) {
+    if (look && look.tier) {
+      parkTurbine(powered, look);
+      return;
+    }
     flat();
     ellipse(0, 0, 14, 7, '#a49d8c');
     ellipse(0, -0.8, 11, 5.4, '#bcb6a6');
@@ -1015,7 +1047,7 @@
   /*
    * target: { ground, solid, shadows: [], emitters: [] }; Lichter und Laternen kommen dazu
    * what:   { kind, type, level, design, powered, links, railLinks, bridge, avenue, variant, size,
-   *           solar, greenRoof, leafy }
+   *           solar, greenRoof, leafy, look }
    */
   function paint(target, what) {
     layers = target;
@@ -1032,7 +1064,7 @@
     else if (kind === 'forest') forest();
     else if (kind === 'rubble') rubble();
     else if (kind === 'site') site(level, what.size);
-    else if (kind === 'civic') civic[type](powered, variant);
+    else if (kind === 'civic') civic[type](powered, variant, what.look);
     else if (level === 0) emptyPlot(type);
     else root.ArtZones.design(type, level, what.design).paint(powered);
     if (kind === 'zone' && level && (layers.deco.solar || layers.deco.green)) decorateRoofs();

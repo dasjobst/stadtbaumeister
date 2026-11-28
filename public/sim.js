@@ -21,6 +21,32 @@
   const LAST_TYPE = T.VFARM;
   const LAST_TYPE_V2 = T.TVTOWER;
 
+  // Daten zu Großanlagen und Nachbarstädten (im Browser vorher geladen)
+  const Region = root.Region || require('./region.js');
+  const { OFFERS, TRADE_RANK } = Region;
+  const COMPLEXES = Region.complexTable(T);
+
+  // Was die Ausbaustufen einer Großanlage ändern: [einzeln, Stufe 1, Stufe 2]
+  const BONUS = {
+    [T.STATION]: { transit: [[0.45, 11], [0.52, 13], [0.58, 15]], demand: [1, 1.4, 1.7] },
+    [T.AIRPORT]: { demand: [1, 1.35, 1.6], tickets: [1, 1.25, 1.4], noise: [1, 1.15, 1.3] },
+    [T.HARBOR]: { demand: [1, 1.3, 1.5] },
+    [T.WIND]: { power: [1, 1.1] },
+    [T.SOLAR]: { power: [1, 1.15] },
+    [T.HOSPITAL]: { radius: [0, 4] },
+    [T.UNIVERSITY]: { appeal: [1, 1.5], campusCom: [0, 25] }
+  };
+  const HUBS = [T.STATION, T.AIRPORT, T.HARBOR]; // als Einheit 10 % günstiger im Unterhalt
+  const HUB_SAVING = 0.9;
+
+  // Wie sehr Sehenswürdigkeiten Gäste aus anderen Städten anziehen
+  const ATTRACTION = {
+    [T.FUNPARK]: 40, [T.STADIUM]: 25, [T.TVTOWER]: 25, [T.ZOO]: 20, [T.MUSEUM]: 12, [T.THEATER]: 10,
+    [T.MARINA]: 8, [T.CITYPARK]: 8, [T.POOL]: 6, [T.MARKET]: 5, [T.CINEMA]: 4
+  };
+  const LOG_MONTHS = 24;
+  const LOG_LIMIT = 400;
+
   const CATEGORIES = [
     { id: 'zone', name: 'Zonen' },
     { id: 'traffic', name: 'Verkehr' },
@@ -356,6 +382,14 @@
       policies: 0,     // eingeschaltete Umweltprogramme (Bitmuster)
       goals: 0,        // erreichte Umweltziele (Bitmuster)
       grace: 0,        // restliche Monate Schonfrist
+      trade: 0,        // abgeschlossene Handelsverträge (Bitmuster)
+      log: new Map(),  // Verlauf je Gebäude: Ecke -> { type, built, values }
+      partners: Region.partnersFor(seed >>> 0),
+      // Großanlagen: je Feld die Ecke des ersten Gebäudes der Einheit und ihre Ausbaustufe
+      unit: new Int32Array(n2), tier: bytes(), groups: new Map(),
+      links: null,         // Fernanschlüsse an den Kartenrändern
+      railRiders: floats(), // Fahrgäste je Bahnhof
+      flow: floats(),      // Passagiere je Flughafen bzw. Container je Hafen
       tube: bytes(),   // U-Bahn-Tunnel unter dem Feld
       terrain: bytes(), type: bytes(), level: bytes(), burning: bytes(), variant: bytes(),
       part: bytes(),   // Lage innerhalb eines großen Gebäudes
@@ -371,7 +405,7 @@
       pollution: floats(), crime: floats(), value: floats(), leisure: floats(),
       traffic: floats(), congestion: floats(), transit: floats(),
       stats: {},
-      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0, fees: 0, fares: 0, fund: 0, programs: 0 }
+      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0, fees: 0, fares: 0, fund: 0, programs: 0, trade: 0, imports: 0 }
     };
     generateTerrain(s);
     recompute(s);
@@ -492,7 +526,8 @@
 
   // `cursors` sind die Felder unter der Maus; große Gebäude nutzen nur das erste
   function build(s, cursors, tool) {
-    let built = 0, spent = 0, broke = false, reason = '';
+    let built = 0, spent = 0, broke = false, reason = '', formed = '';
+    const placed = [];
     const list = sizeOf(tool) > 1 ? cursors.slice(0, 1) : cursors;
     for (const [x, y] of list) {
       const check = canBuild(s, x, y, tool);
@@ -509,6 +544,11 @@
         continue;
       }
       if (tool === T.SUBSTATION) s.tube[check.anchor] = 1;
+      s.log.delete(check.anchor);
+      if (tool !== BULLDOZE) {
+        if (metricKind(tool) && s.log.size < LOG_LIMIT) s.log.set(check.anchor, { type: tool, built: s.month, values: [] });
+        if (COMPLEXES[tool]) placed.push(check.anchor);
+      }
       const n = tool === BULLDOZE ? 0 : sizeOf(tool);
       check.tiles.forEach(([tx, ty], k) => {
         const j = ty * s.size + tx;
@@ -520,8 +560,30 @@
         }
       });
     }
-    if (built) recompute(s);
-    return { built, spent, broke, reason };
+    if (built) {
+      const before = placed.length ? tiersBefore(s, tool, placed) : 0;
+      recompute(s);
+      // Ist gerade eine größere Einheit entstanden?
+      for (const a of placed) {
+        const group = s.groups.get(s.unit[a]);
+        if (group && group.tier > before) formed = group.name;
+      }
+    }
+    return { built, spent, broke, reason, formed };
+  }
+
+  // Höchste Ausbaustufe, die die Nachbarn der neuen Gebäude schon vorher hatten
+  function tiersBefore(s, tool, placed) {
+    const fresh = new Set(placed);
+    let best = 0;
+    for (const a of placed) {
+      for (const i of footprint(s, a)) {
+        for (const j of neighbors(s, i)) {
+          if (s.type[j] === tool && !fresh.has(anchorOf(s, j))) best = Math.max(best, s.tier[j]);
+        }
+      }
+    }
+    return best;
   }
 
   /* ---------- Abgeleitete Werte ---------- */
@@ -562,6 +624,209 @@
     return out;
   }
 
+  // Alle Felder eines zusammenhängenden Netzes ab `start`
+  function component(s, start, test, seen) {
+    const net = [start];
+    seen[start] = 1;
+    for (let h = 0; h < net.length; h++) {
+      for (const j of neighbors(s, net[h])) if (!seen[j] && test(j)) { seen[j] = 1; net.push(j); }
+    }
+    return net;
+  }
+
+  /* ---------- Großanlagen ---------- */
+  function computeComplexes(s) {
+    s.unit.fill(-1);
+    s.tier.fill(0);
+    s.groups.clear();
+    for (let start = 0; start < s.type.length; start++) {
+      const type = s.type[start];
+      if (!COMPLEXES[type] || s.part[start] || s.unit[start] >= 0) continue;
+      const members = [start];
+      for (const i of footprint(s, start)) s.unit[i] = start;
+      for (let h = 0; h < members.length; h++) {
+        for (const i of footprint(s, members[h])) {
+          for (const j of neighbors(s, i)) {
+            if (s.type[j] !== type || s.unit[j] >= 0) continue;
+            const other = anchorOf(s, j);
+            for (const k of footprint(s, other)) s.unit[k] = start;
+            members.push(other);
+          }
+        }
+      }
+      const levels = COMPLEXES[type];
+      let tier = 0;
+      while (tier < levels.length && members.length >= levels[tier][0]) tier++;
+      members.sort((a, b) => a - b);
+      // Das Haupthaus steht möglichst in der Mitte der Anlage
+      const middle = (pick) => members.reduce((sum, a) => sum + pick(a), 0) / members.length;
+      const mx = middle((a) => a % s.size), my = middle((a) => (a / s.size) | 0);
+      const away = (a) => Math.abs((a % s.size) - mx) + Math.abs(((a / s.size) | 0) - my);
+      const lead = members.reduce((best, a) => (away(a) < away(best) ? a : best));
+      s.groups.set(start, { type, members, tier, lead, name: tier ? levels[tier - 1][1] : '' });
+      for (const a of members) for (const i of footprint(s, a)) s.tier[i] = tier;
+    }
+  }
+
+  /*
+   * Wie sieht das Gebäude mit Ecke `a` in seiner Anlage aus? Auf den Seiten, an denen ein Teil
+   * derselben Anlage bündig anschließt, laufen Hallen, Wege oder Bahnen weiter.
+   */
+  function unitLook(s, a) {
+    const group = s.groups.get(s.unit[a]);
+    if (!group || !group.tier) return { tier: 0, lead: false, east: false, west: false, north: false, south: false };
+    const size = sizeOf(group.type), x = a % s.size, y = (a / s.size) | 0;
+    const flush = (dx, dy) => group.members.includes((y + dy * size) * s.size + x + dx * size) &&
+      x + dx * size >= 0 && x + dx * size < s.size;
+    return {
+      tier: group.tier, lead: group.lead === a,
+      east: flush(1, 0), west: flush(-1, 0), north: flush(0, -1), south: flush(0, 1)
+    };
+  }
+
+  const bonus = (s, i, key, fallback) => {
+    const table = BONUS[s.type[i]];
+    return table && table[key] ? table[key][s.tier[i]] : fallback;
+  };
+  const upkeepOf = (s, i) => BUILDINGS[s.type[i]].upkeep * (s.tier[i] && HUBS.includes(s.type[i]) ? HUB_SAVING : 1);
+  const ticketsOf = (s, i) => {
+    const b = BUILDINGS[s.type[i]];
+    return b.tickets && s.active[i] ? Math.min(b.tickets[1], s.stats.pop * b.tickets[0]) * bonus(s, i, 'tickets', 1) : 0;
+  };
+
+  /* ---------- Fernanschlüsse ---------- */
+  function sidesOf(s, i) {
+    const n = s.size, x = i % n, y = (i / n) | 0, out = [];
+    if (y === 0) out.push('north');
+    if (x === n - 1) out.push('east');
+    if (y === n - 1) out.push('south');
+    if (x === 0) out.push('west');
+    return out;
+  }
+
+  // Je Himmelsrichtung ein Randfeld, an dem das Netz die Karte verlässt
+  function exitsOf(s, net) {
+    const exits = new Map();
+    for (const i of net) for (const side of sidesOf(s, i)) if (!exits.has(side)) exits.set(side, i);
+    return exits;
+  }
+
+  // Bahnhofseinheiten, die an einem der Gleisfelder liegen
+  function stationsAlong(s, net) {
+    const found = new Set();
+    for (const i of net) for (const j of neighbors(s, i)) if (s.type[j] === T.STATION) found.add(s.unit[j]);
+    return found;
+  }
+
+  // Führt vom Wasser neben diesen Gebäuden ein Weg bis zum Kartenrand?
+  function seaRouteFrom(s, tiles) {
+    const wet = (j) => s.terrain[j] === TERRAIN.WATER;
+    const seen = new Uint8Array(s.type.length);
+    for (const i of tiles) {
+      for (const j of neighbors(s, i)) {
+        if (seen[j] || !wet(j)) continue;
+        if (exitsOf(s, component(s, j, wet, seen)).size) return true;
+      }
+    }
+    return false;
+  }
+
+  function computeLinks(s) {
+    const sides = {};
+    for (const side of Region.SIDES) {
+      sides[side.id] = { road: -1, roadStub: false, rail: -1, railStub: false, units: new Set() };
+    }
+    const rail = new Map(); // Bahnhofseinheit -> { others, sides }
+    const roadSeen = new Uint8Array(s.type.length), railSeen = new Uint8Array(s.type.length);
+
+    for (let start = 0; start < s.type.length; start++) {
+      if (!roadSeen[start] && isRoad(s.type[start])) {
+        const net = component(s, start, (j) => isRoad(s.type[j]), roadSeen);
+        const exits = exitsOf(s, net);
+        if (!exits.size) continue;
+        // Eine Straße ins Leere ist noch kein Anschluss: Gebäude müssen daran stehen
+        const served = new Set();
+        for (let h = 0; h < net.length && served.size < Region.MIN_SERVED; h++) {
+          for (const j of powerNeighbors(s, net[h])) if (isZone(s.type[j]) && s.level[j]) served.add(j);
+        }
+        for (const [side, i] of exits) {
+          if (served.size >= Region.MIN_SERVED) sides[side].road = i;
+          else sides[side].roadStub = true;
+        }
+      }
+    }
+    for (let start = 0; start < s.type.length; start++) {
+      if (railSeen[start] || !isRail(s.type[start])) continue;
+      const net = component(s, start, (j) => isRail(s.type[j]), railSeen);
+      const exits = exitsOf(s, net);
+      const stations = stationsAlong(s, net);
+      for (const [side, i] of exits) {
+        if (!stations.size) { sides[side].railStub = true; continue; }
+        sides[side].rail = i;
+        for (const u of stations) sides[side].units.add(u);
+      }
+      for (const u of stations) {
+        if (!rail.has(u)) rail.set(u, { others: new Set(), sides: new Set() });
+        for (const other of stations) if (other !== u) rail.get(u).others.add(other);
+        for (const side of exits.keys()) rail.get(u).sides.add(side);
+      }
+    }
+    const sea = new Set();
+    for (const [u, group] of s.groups) {
+      if (group.type === T.HARBOR && seaRouteFrom(s, group.members.flatMap((a) => footprint(s, a)))) sea.add(u);
+    }
+    s.links = { sides, rail, sea };
+  }
+
+  const powerAt = (s, i) => !BUILDINGS[s.type[i]].use || s.powered[i] === 1;
+  const groupRuns = (s, group) => group.members.some((a) => !s.burning[a] && powerAt(s, a));
+
+  /*
+   * Wie stark ist die Verbindung zu einem Handelspartner? 0 = keine.
+   * `live` zählt nur Bahnhöfe, Häfen und Flughäfen, die gerade Strom haben.
+   */
+  function linkStrength(s, partner, live = true) {
+    if (partner === 'sea' || partner === 'air') {
+      let best = 0;
+      for (const [u, group] of s.groups) {
+        const fits = partner === 'sea' ? group.type === T.HARBOR && s.links.sea.has(u)
+          : group.type === T.AIRPORT && group.tier > 0;
+        if (!fits || (live && !groupRuns(s, group))) continue;
+        best = Math.max(best, partner === 'sea' ? Region.FREIGHT[group.tier] : group.tier > 1 ? 1.5 : 1);
+      }
+      return best;
+    }
+    const found = s.partners.find((p) => p.id === partner);
+    if (!found) return 0;
+    const link = s.links.sides[found.side];
+    let train = 0;
+    if (link.rail >= 0) {
+      for (const u of link.units) {
+        const group = s.groups.get(u);
+        if (!live || groupRuns(s, group)) train = Math.max(train, Region.FREIGHT[group.tier]);
+      }
+    }
+    return (link.road >= 0 ? Region.ROAD_STRENGTH : 0) + train;
+  }
+
+  const offerBit = (id) => 1 << OFFERS.findIndex((o) => o.id === id);
+  const hasDeal = (s, id) => (s.trade & offerBit(id)) !== 0;
+  const mayTrade = (s) => s.sandbox || rank(s) >= TRADE_RANK;
+  // Höchstmenge eines laufenden Vertrags; 0, wenn er ruht
+  const dealVolume = (s, offer, live = true) => (hasDeal(s, offer.id) && mayTrade(s)
+    ? Math.round(offer.volume * linkStrength(s, offer.partner, live)) : 0);
+  const book = (s, offer, units) => {
+    s.stats.deals[offer.id] = { units, money: units * offer.price * (offer.kind === 'powerIn' || offer.kind === 'wasteOut' ? -1 : 1) };
+  };
+
+  function setDeal(s, id, on) {
+    const offer = OFFERS.find((o) => o.id === id);
+    if (!offer || (on && !mayTrade(s))) return false;
+    s.trade = on ? s.trade | offerBit(id) : s.trade & ~offerBit(id);
+    recompute(s);
+    return true;
+  }
+
   // Wie viel Strom eine Zone aus dem Netz zieht, hängt von den Programmen ab
   const zoneFactor = (s) => (hasPolicy(s, 'heat') ? 1.15 : 1) * (hasPolicy(s, 'emobil') ? 1.1 : 1);
   const ROOF_SHARE = 0.3;
@@ -575,7 +840,23 @@
     return s.part[i] ? 0 : (BUILDINGS[type] && BUILDINGS[type].use) || 0;
   }
 
-  const powerOutput = (s, i) => (!s.part[i] && !s.burning[i] && BUILDINGS[s.type[i]] && BUILDINGS[s.type[i]].power) || 0;
+  const powerOutput = (s, i) => ((!s.part[i] && !s.burning[i] && BUILDINGS[s.type[i]] && BUILDINGS[s.type[i]].power) || 0) *
+    bonus(s, i, 'power', 1);
+
+  // Eingekaufter Strom kommt über die Fernstraße oder das Gleis ins Netz
+  function powerImports(s) {
+    const found = new Map(); // Randfeld -> [Lieferungen]
+    for (const offer of OFFERS) {
+      if (offer.kind !== 'powerIn') continue;
+      const power = dealVolume(s, offer, false);
+      if (!power) continue;
+      const link = s.links.sides[s.partners.find((p) => p.id === offer.partner).side];
+      const at = link.road >= 0 ? link.road : link.rail;
+      if (!found.has(at)) found.set(at, []);
+      found.get(at).push({ at, power, co2: offer.co2, offer });
+    }
+    return found;
+  }
 
   // Strom fließt über zusammenhängende Straßen, Zonen und Gebäude.
   // Jedes Netz wird von seinen Kraftwerken aus versorgt, bis die Leistung erschöpft ist.
@@ -586,9 +867,12 @@
     const seen = new Uint8Array(s.type.length);
     let supply = 0, demand = 0, idlePlants = 0;
     for (let i = 0; i < s.type.length; i++) demand += powerUse(s, i);
+    s.stats.deals = {};
+    const imports = powerImports(s);
+    const exports = OFFERS.filter((o) => o.kind === 'powerOut' && dealVolume(s, o, false));
 
     for (let start = 0; start < s.type.length; start++) {
-      if (seen[start] || !powerOutput(s, start)) continue;
+      if (seen[start] || (!powerOutput(s, start) && !imports.has(start))) continue;
 
       const net = [start];
       seen[start] = 1;
@@ -597,20 +881,26 @@
           if (!seen[j] && conducts(s.type[j]) && !s.burning[j]) { seen[j] = 1; net.push(j); }
         }
       }
-      const plants = net.filter((i) => powerOutput(s, i));
-      const capacityOf = (list) => list.reduce((sum, i) => sum + powerOutput(s, i), 0);
+      // Quellen sind eigene Kraftwerke und eingekaufte Lieferungen
+      const plants = [];
+      for (const i of net) {
+        const power = powerOutput(s, i);
+        if (power) plants.push({ at: i, power, co2: BUILDINGS[s.type[i]].co2, volatile: BUILDINGS[s.type[i]].volatile });
+        if (imports.has(i)) plants.push(...imports.get(i));
+      }
+      const capacityOf = (list) => list.reduce((sum, p) => sum + p.power, 0);
       // Speicher holen aus Wind und Sonne bis zu 30 % mehr heraus
       const stores = net.filter((i) => s.type[i] === T.STORAGE && !s.burning[i]);
-      const windy = capacityOf(plants.filter((i) => BUILDINGS[s.type[i]].volatile));
+      const windy = capacityOf(plants.filter((p) => p.volatile));
       const stored = Math.min(stores.length * BUILDINGS[T.STORAGE].storage, windy * 0.3);
       for (const i of stores) s.load[i] = windy ? stored / (stores.length * BUILDINGS[T.STORAGE].storage) : 0;
       let capacity = capacityOf(plants) + stored;
       const total = capacity;
       supply += capacity;
-      if (!net.some((i) => powerUse(s, i) > 0)) idlePlants += plants.length;
+      if (!net.some((i) => powerUse(s, i) > 0)) idlePlants += plants.filter((p) => !p.offer).length;
 
       // Breitensuche von allen Kraftwerken: nahe Felder bekommen zuerst Strom
-      const queue = plants.slice();
+      const queue = [...new Set(plants.map((p) => p.at))];
       const done = new Set(queue);
       for (let h = 0; h < queue.length; h++) {
         const i = queue[h];
@@ -631,21 +921,45 @@
       const fromStore = Math.min(open, stored);
       open -= fromStore;
       clean += fromStore;
+      // Bei gleichem Ausstoß zuerst die eigenen Werke, eingekaufter Strom kostet extra
+      const order = (p) => p.co2 * 10 + (p.offer ? 1 : 0);
       const groups = new Map();
-      for (const i of plants) {
-        const co2 = BUILDINGS[s.type[i]].co2;
-        if (!groups.has(co2)) groups.set(co2, []);
-        groups.get(co2).push(i);
+      for (const plant of plants) {
+        if (!groups.has(order(plant))) groups.set(order(plant), []);
+        groups.get(order(plant)).push(plant);
       }
-      for (const co2 of [...groups.keys()].sort((a, b) => a - b)) {
-        const list = groups.get(co2), available = capacityOf(list);
+      let spare = 0; // ungenutzter sauberer Strom aus eigenen Werken
+      const cleanPlants = [];
+      for (const key of [...groups.keys()].sort((a, b) => a - b)) {
+        const list = groups.get(key), available = capacityOf(list), co2 = list[0].co2;
         const taken = Math.min(open, available);
         open -= taken;
         if (co2 <= 0.1) clean += taken;
         if (co2 >= 1) coal += taken;
         dirty += taken * co2;
-        for (const i of list) s.load[i] = taken / available;
+        for (const plant of list) {
+          if (plant.offer) book(s, plant.offer, Math.round((taken * plant.power) / available));
+          else {
+            s.load[plant.at] = taken / available;
+            if (co2 <= 0.1) {
+              spare += plant.power * (1 - taken / available);
+              cleanPlants.push(plant);
+            }
+          }
+        }
       }
+      // Was übrig bleibt, lässt sich verkaufen
+      const inNet = new Set(net);
+      let sold = 0;
+      for (const offer of exports) {
+        const link = s.links.sides[s.partners.find((p) => p.id === offer.partner).side];
+        if (s.stats.deals[offer.id] || ![link.road, link.rail].some((i) => i >= 0 && inNet.has(i))) continue;
+        const units = Math.round(Math.min(dealVolume(s, offer, false), spare - sold));
+        if (units <= 0) continue;
+        sold += units;
+        book(s, offer, units);
+      }
+      if (sold) for (const plant of cleanPlants) s.load[plant.at] += (1 - s.load[plant.at]) * Math.min(1, sold / spare);
     }
     // Große Gebäude gelten als Ganzes: es zählt, ob die Ecke mit dem Verbrauch versorgt ist
     for (let i = 0; i < s.type.length; i++) if (s.part[i]) s.powered[i] = s.powered[anchorOf(s, i)];
@@ -690,6 +1004,11 @@
         }
       }
       if (edge || found.size > 1) for (const a of found) linked.add(a);
+    }
+    for (const group of s.groups.values()) {
+      if (group.type === T.STATION && group.members.some((a) => linked.has(a))) {
+        for (const a of group.members) linked.add(a);
+      }
     }
     return linked;
   }
@@ -787,6 +1106,20 @@
       for (const key in capacity) capacity[key] += b[key] || 0;
     }
     const load = residents + workers * 0.5;
+    let wasteTaken = 0;
+    for (const offer of OFFERS) {
+      if (offer.kind !== 'wasteOut' && offer.kind !== 'wasteIn') continue;
+      const volume = dealVolume(s, offer);
+      if (!volume) continue;
+      const open = offer.kind === 'wasteOut'
+        // Erst ab einer gewissen Größe fällt Müll an, der Probleme macht
+        ? (load > 600 ? load - capacity.recycle - capacity.burn : 0)
+        : capacity.recycle - load - wasteTaken;
+      const units = Math.round(clamp(open, 0, volume));
+      book(s, offer, units);
+      if (offer.kind === 'wasteOut') capacity.burn += units;
+      else wasteTaken += units;
+    }
     const pressure = clamp((load - 600) / 2400, 0, 1);
     const covered = (v) => (load > 0 ? Math.min(1, v / load) : 1);
     const handled = covered(capacity.recycle + capacity.burn);
@@ -801,6 +1134,9 @@
     // So viele Menschen werden tatsächlich versorgt – sie zahlen Gebühren
     s.stats.sewageServed = Math.min(load, capacity.sewage);
     s.stats.recycleServed = Math.min(load, capacity.recycle);
+    s.stats.sewageUse = capacity.sewage ? Math.min(1, load / capacity.sewage) : 0;
+    s.stats.recycleUse = capacity.recycle + capacity.burn
+      ? Math.min(1, (load + wasteTaken) / (capacity.recycle + capacity.burn)) : 0;
 
     // Wie sauber arbeitet die Industrie?
     for (let i = 0; i < len; i++) {
@@ -875,7 +1211,7 @@
       for (const j of footprint(s, i)) s.active[j] = 1;
 
       if (b.noise) {
-        const idle = b.co2 !== undefined ? 0.35 + 0.65 * s.load[i] : 1;
+        const idle = (b.co2 !== undefined ? 0.35 + 0.65 * s.load[i] : 1) * bonus(s, i, 'noise', 1);
         spread(b.noise, (j, strength, falloff) => { s.pollution[j] += strength * falloff * idle; });
       }
       if (b.charging) {
@@ -887,11 +1223,14 @@
         // Freizeit wirkt im ganzen Umkreis, erst am Rand wird sie schwächer
         spread(b.leisure, (j, strength, falloff) => { s.leisure[j] += strength * Math.min(1, falloff * 2.5); });
       }
-      if (b.appeal) spread(b.appeal, (j, strength, falloff) => { appeal[j] += strength * falloff; });
+      if (b.appeal) {
+        const wider = bonus(s, i, 'appeal', 1);
+        spread(b.appeal, (j, strength, falloff) => { appeal[j] += strength * wider * falloff; });
+      }
       if (b.transit) {
         // Mehrere Haltestellen derselben Art helfen nicht doppelt: es zählt die beste
         const best = modes[b.mode];
-        const effect = type === T.SUBSTATION ? [subway.get(i), b.transit[1]] : b.transit;
+        const effect = type === T.SUBSTATION ? [subway.get(i), b.transit[1]] : bonus(s, i, 'transit', b.transit);
         spread(effect, (j, strength, falloff) => {
           best[j] = Math.max(best[j], strength * Math.min(1, falloff * 3));
         });
@@ -900,15 +1239,16 @@
       if (type === T.CITYPARK) spread([0.12, 5], (j, strength, falloff) => { s.pollution[j] -= strength * falloff; });
       if (b.cover) {
         const cover = s[b.cover];
-        forRadius(s, cx, cy, b.radius + half, (j) => { cover[j] = 1; });
+        forRadius(s, cx, cy, b.radius + half + bonus(s, i, 'radius', 0), (j) => { cover[j] = 1; });
       }
       if (b.trips) forRadius(s, cx, cy, 5 + half, (j) => { trips[j] += b.trips / 2; });
       if (b.demand) {
         if (type !== T.STATION || ++stations <= 3) {
-          demand.com += b.demand.com || 0;
-          demand.ind += b.demand.ind || 0;
+          demand.com += (b.demand.com || 0) * bonus(s, i, 'demand', 1);
+          demand.ind += (b.demand.ind || 0) * bonus(s, i, 'demand', 1);
         }
       }
+      demand.com += bonus(s, i, 'campusCom', 0);
       if (type === T.UNIVERSITY) university = true;
     }
 
@@ -962,8 +1302,8 @@
         0, 1);
     }
 
-    s.stats.boostCom = demand.com;
-    s.stats.boostInd = demand.ind;
+    s.stats.baseCom = demand.com;
+    s.stats.baseInd = demand.ind;
     s.stats.university = university;
     s.stats.hydrogen = hydrogen;
     s.stats.riders = Math.round(countRiders(s, subway));
@@ -1007,23 +1347,120 @@
     st.avgJam = avg('jam');
     st.avgTransit = avg('transit');
     computeEco(s);
-    st.happiness = Math.round(clamp(
-      49 +
-      // Eine saubere Stadt macht zufrieden, Müll und Abwasser nicht
-      (st.pop >= 100 ? (st.eco.score - 50) * 0.12 * ecoWeight(s) : 0) -
-      st.wasteProblem * 7 -
-      st.waterProblem * 6 +
-      st.schoolShare * 7 +
-      st.hospitalShare * 7 +
-      st.avgLeisure * 14 +
-      (st.avgValue - 0.4) * 40 -
-      st.avgPollution * 70 -
-      st.avgCrime * 45 -
-      st.avgJam * 28 -
-      (s.tax - 9) * 3 -
-      (zones ? (dark / zones) * 30 : 0),
-      0, 100));
+    computeTrade(s);
+    countPassengers(s);
+    st.moods = moodFactors(s);
+    st.happiness = Math.round(clamp(st.moods.reduce((sum, m) => sum + m.points, MOOD_BASE), 0, 100));
     updateDemand(s);
+  }
+
+  const MOOD_BASE = 49;
+  // Woraus sich die Zufriedenheit zusammensetzt, in Punkten
+  function moodFactors(s) {
+    const st = s.stats;
+    const factor = (id, name, points) => ({ id, name, points });
+    return [
+      // Eine saubere Stadt macht zufrieden, Müll und Abwasser nicht
+      factor('eco', 'Umweltqualität (Öko-Index)', st.pop >= 100 ? (st.eco.score - 50) * 0.12 * ecoWeight(s) : 0),
+      factor('waste', 'Müll', -st.wasteProblem * 7),
+      factor('water', 'Abwasser', -st.waterProblem * 6),
+      factor('school', 'Schulen', st.schoolShare * 7),
+      factor('hospital', 'Krankenhäuser', st.hospitalShare * 7),
+      factor('leisure', 'Freizeitangebot', st.avgLeisure * 14),
+      factor('value', 'Wohnlage (Bodenwert)', (st.avgValue - 0.4) * 40),
+      factor('pollution', 'Verschmutzung', -st.avgPollution * 70),
+      factor('crime', 'Kriminalität', -st.avgCrime * 45),
+      factor('jam', 'Stau', -st.avgJam * 28),
+      factor('tax', 'Steuern', -(s.tax - 9) * 3),
+      factor('power', 'Stromausfälle', -(st.zones ? (st.dark / st.zones) * 30 : 0))
+    ];
+  }
+
+  // Sehenswürdigkeiten ziehen Gäste an, doppelte immer weniger; eine saubere Stadt noch mehr
+  function attractionOf(s) {
+    const seen = {};
+    let points = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      const type = s.type[i];
+      if (!ATTRACTION[type] || s.part[i] || !s.active[i]) continue;
+      seen[type] = (seen[type] || 0) + 1;
+      points += ATTRACTION[type] / seen[type];
+    }
+    return points * (0.5 + s.stats.eco.score / 100);
+  }
+
+  // Waren und Gäste: was die Verträge einbringen und welche Nachfrage sie schaffen
+  function computeTrade(s) {
+    const st = s.stats;
+    st.attraction = attractionOf(s);
+    let hightech = 0;
+    for (let i = 0; i < s.type.length; i++) if (s.type[i] === T.IND && s.level[i] === MAX_LEVEL) hightech += IND_JOBS[MAX_LEVEL];
+    let goods = st.indJobs, extraCom = 0, extraInd = 0;
+    st.exported = 0;
+    st.visitors = { land: 0, sea: 0, air: 0 };
+    // Die beste Abnehmerin wird zuerst beliefert
+    for (const offer of [...OFFERS].sort((a, b) => b.price - a.price)) {
+      if (offer.kind !== 'goods' && offer.kind !== 'hightech' && offer.kind !== 'visitors') continue;
+      const volume = dealVolume(s, offer);
+      if (!volume) continue;
+      let units;
+      if (offer.kind === 'visitors') {
+        units = Math.round(Math.min(volume, st.attraction * 20 * offer.share));
+        st.visitors[offer.partner === 'sea' ? 'sea' : offer.partner === 'air' ? 'air' : 'land'] += units;
+        extraCom += units * 0.008;
+      } else {
+        units = Math.round(Math.min(volume, goods, offer.kind === 'hightech' ? hightech : Infinity));
+        goods -= units;
+        if (offer.kind === 'hightech') hightech -= units;
+        st.exported += units;
+        extraInd += units * 0.08;
+      }
+      book(s, offer, units);
+    }
+    st.boostCom = st.baseCom + extraCom;
+    st.boostInd = st.baseInd + extraInd;
+  }
+
+  // Fahrgäste der Bahnhöfe, Passagiere der Flughäfen und Container der Häfen
+  function countPassengers(s) {
+    const n = s.size, st = s.stats;
+    s.railRiders.fill(0);
+    s.flow.fill(0);
+    const running = { [T.STATION]: [], [T.AIRPORT]: [], [T.HARBOR]: [] };
+    for (let i = 0; i < s.type.length; i++) {
+      if (running[s.type[i]] && !s.part[i] && s.active[i]) running[s.type[i]].push(i);
+    }
+    const stations = running[T.STATION];
+    if (stations.length) {
+      for (let i = 0; i < s.type.length; i++) {
+        const type = s.type[i], level = s.level[i];
+        if (!isZone(type) || !level) continue;
+        let nearest = -1, best = Infinity;
+        for (const a of stations) {
+          const d = Math.hypot((a % n) + 0.5 - (i % n), ((a / n) | 0) + 0.5 - ((i / n) | 0));
+          if (d <= bonus(s, a, 'transit', [0, 0])[1] + 1 && d < best) { best = d; nearest = a; }
+        }
+        if (nearest >= 0) {
+          s.railRiders[nearest] += type === T.RES ? RES_POP[level] * 0.2 : (type === T.COM ? COM_JOBS : IND_JOBS)[level] * 0.1;
+        }
+      }
+      // Fernreisende und Gäste, die mit dem Zug kommen
+      const far = stations.filter((a) => s.links.rail.get(s.unit[a])?.sides.size);
+      for (const a of far) s.railRiders[a] += (st.pop * 0.01 + st.visitors.land * 0.5) / far.length;
+    }
+    for (const a of running[T.AIRPORT]) {
+      const group = s.groups.get(s.unit[a]);
+      s.flow[a] = Math.round(((st.pop * 0.02 + 150) * [1, 1.8, 2.5][group.tier]) / group.members.length +
+        st.visitors.air / running[T.AIRPORT].length);
+    }
+    for (const a of running[T.HARBOR]) {
+      const group = s.groups.get(s.unit[a]);
+      let shipped = 0;
+      for (const offer of OFFERS) {
+        if (offer.partner === 'sea' && offer.kind === 'goods' && st.deals[offer.id]) shipped += st.deals[offer.id].units;
+      }
+      s.flow[a] = Math.round(((st.indJobs * 0.1 + shipped * 0.5) * [1, 1.3, 1.5][group.tier]) / running[T.HARBOR].length);
+    }
   }
 
   // Nachfrage je Zonentyp von -1 (Überangebot) bis +1 (dringend gebraucht)
@@ -1088,6 +1525,8 @@
   }
 
   function recompute(s) {
+    computeComplexes(s);
+    computeLinks(s);
     computePower(s);
     computeMaps(s);
     countCity(s);
@@ -1230,8 +1669,13 @@
     for (let i = 0; i < s.type.length; i++) {
       const b = BUILDINGS[s.type[i]];
       if (!b || s.part[i]) continue;
-      upkeep += b.upkeep;
-      if (b.tickets && s.active[i]) tickets += Math.min(b.tickets[1], st.pop * b.tickets[0]);
+      upkeep += upkeepOf(s, i);
+      tickets += ticketsOf(s, i);
+    }
+    let trade = 0, imports = 0;
+    for (const deal of Object.values(st.deals)) {
+      if (deal.money > 0) trade += deal.money;
+      else imports -= deal.money;
     }
     for (let i = 0; i < s.type.length; i++) if (s.tube[i]) upkeep += BUILDINGS[T.TUBE].upkeep;
     const admin = Math.max(0, st.pop - 1000) * 0.2;
@@ -1241,9 +1685,11 @@
     const fund = st.pop >= 500 ? st.pop * Math.max(0, st.eco.score - 60) * 0.0025 : 0;
     const programs = POLICIES.reduce((sum, p) => sum + (hasPolicy(s, p.id) ? policyCost(s, p) : 0), 0);
     return {
-      income: Math.round(taxes + tickets + fares + fees + fund), upkeep: Math.round(upkeep + admin + programs),
+      income: Math.round(taxes + tickets + fares + fees + fund + trade),
+      upkeep: Math.round(upkeep + admin + programs + imports),
       tickets: Math.round(tickets), admin: Math.round(admin), fees: Math.round(fees),
-      fares: Math.round(fares), fund: Math.round(fund), programs: Math.round(programs)
+      fares: Math.round(fares), fund: Math.round(fund), programs: Math.round(programs),
+      trade: Math.round(trade), imports: Math.round(imports)
     };
   }
 
@@ -1306,7 +1752,138 @@
       });
     }
     checkGoals(s, events);
+    recordLog(s);
     return events;
+  }
+
+  /* ---------- Verlauf je Gebäude ---------- */
+  // Welche Kennzahl wird bei einem Gebäude Monat für Monat festgehalten?
+  function metricKind(type) {
+    const b = BUILDINGS[type];
+    if (!b) return null;
+    if (b.power || b.storage) return 'load';
+    if (type === T.STATION || type === T.SUBSTATION) return 'riders';
+    if (type === T.AIRPORT) return 'passengers';
+    if (type === T.HARBOR) return 'cargo';
+    if (b.sewage || b.recycle || b.burn) return 'usage';
+    if (b.tickets) return 'tickets';
+    if (b.cover) return 'covered';
+    if (b.transit) return 'served';
+    return null;
+  }
+
+  // Einwohner (und auf Wunsch Beschäftigte) im Umkreis eines Gebäudes
+  function peopleNear(s, a, radius, jobs = false) {
+    const half = (sizeOf(s.type[a]) - 1) / 2;
+    let count = 0;
+    forRadius(s, (a % s.size) + half, ((a / s.size) | 0) + half, radius + half, (j) => {
+      const type = s.type[j], level = s.level[j];
+      if (type === T.RES) count += RES_POP[level];
+      else if (jobs && type === T.COM) count += COM_JOBS[level];
+      else if (jobs && type === T.IND) count += IND_JOBS[level];
+    });
+    return count;
+  }
+
+  function metricValue(s, a) {
+    const type = s.type[a], b = BUILDINGS[type];
+    switch (metricKind(type)) {
+      case 'load': return Math.round(s.load[a] * 100);
+      case 'riders': return Math.round(type === T.STATION ? s.railRiders[a] : s.riders[a]);
+      case 'passengers':
+      case 'cargo': return Math.round(s.flow[a]);
+      case 'usage': return s.active[a] ? Math.round((b.sewage ? s.stats.sewageUse : s.stats.recycleUse) * 100) : 0;
+      case 'tickets': return Math.round(ticketsOf(s, a));
+      case 'covered': return s.active[a] ? peopleNear(s, a, b.radius + bonus(s, a, 'radius', 0)) : 0;
+      case 'served': return s.active[a] ? peopleNear(s, a, b.transit[1], true) : 0;
+      default: return 0;
+    }
+  }
+
+  function recordLog(s) {
+    for (const [a, entry] of s.log) if (s.type[a] !== entry.type || s.part[a]) s.log.delete(a);
+    for (let a = 0; a < s.type.length; a++) {
+      if (s.part[a] || !metricKind(s.type[a])) continue;
+      let entry = s.log.get(a);
+      if (!entry) {
+        if (s.log.size >= LOG_LIMIT) continue;
+        // Gebäude aus früheren Spielständen: Baujahr unbekannt
+        s.log.set(a, (entry = { type: s.type[a], built: -1, values: [] }));
+      }
+      entry.values.push(metricValue(s, a));
+      if (entry.values.length > LOG_MONTHS) entry.values.shift();
+    }
+  }
+
+  /* ---------- Standort prüfen ---------- */
+  // Nahverkehr in der Nähe, zum Umsteigen
+  function transfersNear(s, tiles, reach = 3) {
+    const n = s.size, found = { subway: -1, bus: -1 };
+    for (let i = 0; i < s.type.length; i++) {
+      const key = s.type[i] === T.SUBSTATION ? 'subway' : s.type[i] === T.BUS ? 'bus' : null;
+      if (!key) continue;
+      for (const j of tiles) {
+        const d = Math.abs((i % n) - (j % n)) + Math.abs(((i / n) | 0) - ((j / n) | 0));
+        if (d <= reach && (found[key] < 0 || d < found[key])) found[key] = d;
+      }
+    }
+    return found;
+  }
+
+  /*
+   * Was hätte ein Bahnhof, Hafen, Flughafen … an dieser Stelle? Prüft vor dem Bauen,
+   * ob eine Großanlage entsteht und welche Anschlüsse es gäbe.
+   */
+  function sitePreview(s, x, y, tool) {
+    if (!COMPLEXES[tool]) return null;
+    const check = canBuild(s, x, y, tool);
+    if (!check.ok) return null;
+    const tiles = check.tiles.map(([a, b]) => b * s.size + a);
+    const joined = new Set();
+    for (const i of tiles) for (const j of neighbors(s, i)) if (s.type[j] === tool) joined.add(s.unit[j]);
+    let members = 1, oldTier = 0;
+    const all = tiles.slice();
+    for (const u of joined) {
+      const group = s.groups.get(u);
+      members += group.members.length;
+      oldTier = Math.max(oldTier, group.tier);
+      for (const a of group.members) all.push(...footprint(s, a));
+    }
+    const levels = COMPLEXES[tool];
+    let tier = 0;
+    while (tier < levels.length && members >= levels[tier][0]) tier++;
+    const result = {
+      members, tier, name: tier ? levels[tier - 1][1] : '', upgrade: tier > oldTier,
+      next: levels[tier] ? { count: levels[tier][0], name: levels[tier][1] } : null
+    };
+
+    if (tool === T.HARBOR) result.sea = seaRouteFrom(s, all);
+    if (tool === T.STATION) {
+      const seen = new Uint8Array(s.type.length), sides = new Set(), others = new Set();
+      let track = false;
+      for (const i of all) {
+        for (const j of neighbors(s, i)) {
+          if (!isRail(s.type[j])) continue;
+          track = true;
+          if (seen[j]) continue;
+          const net = component(s, j, (k) => isRail(s.type[k]), seen);
+          for (const side of exitsOf(s, net).keys()) sides.add(side);
+          for (const u of stationsAlong(s, net)) if (!joined.has(u)) others.add(u);
+        }
+      }
+      Object.assign(result, { track, sides: [...sides], others: others.size, transfers: transfersNear(s, tiles) });
+      if (!track) {
+        // Wie weit ist es zum nächsten Kartenrand?
+        const xs = tiles.map((i) => i % s.size), ys = tiles.map((i) => (i / s.size) | 0);
+        const ways = {
+          north: Math.min(...ys), east: s.size - 1 - Math.max(...xs),
+          south: s.size - 1 - Math.max(...ys), west: Math.min(...xs)
+        };
+        const side = Object.keys(ways).sort((a, b) => ways[a] - ways[b])[0];
+        result.nearest = { side, distance: ways[side] };
+      }
+    }
+    return result;
   }
 
   // Der wichtigste Ratschlag für den aktuellen Zustand
@@ -1325,6 +1902,11 @@
     for (let i = 0; i < s.type.length; i++) {
       if (s.type[i] === T.STATION && !s.part[i] && !s.active[i] && s.powered[i]) {
         return 'Ein Bahnhof hat keine Verbindung: Lege Gleise zu einem zweiten Bahnhof oder zum Kartenrand.';
+      }
+    }
+    for (const offer of OFFERS) {
+      if (hasDeal(s, offer.id) && !linkStrength(s, offer.partner)) {
+        return 'Ein Handelsvertrag ruht, weil die Verbindung fehlt. Der Knopf „Handel“ zeigt, wo es hakt.';
       }
     }
     const soon = s.grace ? ` Schonfrist: noch ${s.grace} Monate.` : '';
@@ -1357,6 +1939,9 @@
     if (s.disasters && st.pop > 200 && !has(T.FIRE)) return 'Ohne Feuerwehr kann ein Brand viel zerstören.';
     if (s.tax > 12) return 'Hohe Steuern schrecken Zuzügler ab.';
     if (st.pop > 1000 && st.eco.score < 55) return 'Dein Öko-Index ist niedrig. Der Knopf „Umwelt“ oben zeigt, wo es hakt.';
+    if (st.pop > 600 && !s.trade && mayTrade(s)) {
+      return 'Handel lohnt sich: Führe eine Straße oder ein Gleis bis zum Kartenrand und öffne „Handel“.';
+    }
     if (st.demandRes > 0.4) return 'Wohnraum ist gefragt.';
     if (st.demandInd > 0.4) return 'Die Industrie sucht Flächen.';
     if (st.demandCom > 0.4) return 'Geschäfte würden sich gern ansiedeln.';
@@ -1396,9 +1981,10 @@
 
   function serialize(s) {
     const out = {
-      version: 3, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
+      version: 4, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
       month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget,
-      policies: s.policies, goals: s.goals, grace: s.grace
+      policies: s.policies, goals: s.goals, grace: s.grace, trade: s.trade,
+      log: [...s.log].sort((a, b) => a[0] - b[0]).map(([a, entry]) => [a, entry.built, ...entry.values])
     };
     for (const key of ARRAYS) out[key] = pack(s[key]);
     return JSON.stringify(out);
@@ -1423,9 +2009,22 @@
     }
   }
 
+  // Verlauf je Gebäude: [Ecke, Baumonat, Werte …]
+  function readLog(s, rows) {
+    const broken = () => { throw new Error('Spielstand ist beschädigt'); };
+    if (!Array.isArray(rows) || rows.length > LOG_LIMIT) broken();
+    for (const row of rows) {
+      const fine = Array.isArray(row) && row.length >= 2 && row.length <= LOG_MONTHS + 2 &&
+        row.every((v) => Number.isInteger(v) && v >= -1 && v <= 1e7) && row[0] >= 0 && row[0] < s.type.length;
+      if (!fine) broken();
+      const [a, built, ...values] = row;
+      if (!s.part[a] && metricKind(s.type[a])) s.log.set(a, { type: s.type[a], built, values });
+    }
+  }
+
   function deserialize(json) {
     const d = JSON.parse(json);
-    if (!d || ![1, 2, 3].includes(d.version) || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
+    if (!d || ![1, 2, 3, 4].includes(d.version) || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
     const s = create(d.seed, d.size);
     const old = d.version === 1;
     const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : ARRAYS;
@@ -1436,8 +2035,9 @@
     };
     for (const key of arrays) unpack(d[key], s[key], limits[key]);
     checkFootprints(s);
-    if (d.version === 3) {
+    if (d.version >= 3) {
       const ranges = [['policies', 1 << POLICIES.length], ['goals', 1 << GOALS.length], ['grace', GRACE_MONTHS + 1]];
+      if (d.version >= 4) ranges.push(['trade', 1 << OFFERS.length]);
       for (const [key, end] of ranges) {
         if (!Number.isInteger(d[key]) || d[key] < 0 || d[key] >= end) throw new Error('Spielstand ist beschädigt');
         s[key] = d[key];
@@ -1452,10 +2052,11 @@
     }
     s.tax = clamp(Math.round(s.tax), 0, 20);
     s.milestone = clamp(Math.floor(s.milestone), 0, MILESTONES.length);
+    if (d.version >= 4) readLog(s, d.log);
     s.disasters = d.disasters === true;
     s.sandbox = d.sandbox === true;
     const budget = d.budget || {};
-    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs']
+    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs', 'trade', 'imports']
       .map((k) => [k, Number(budget[k]) || 0]));
 
     // Früher gab es 3 Ausbaustufen: auf die jetzigen 5 übertragen
@@ -1475,7 +2076,9 @@
     UNTUBE, POLICIES, GOALS, ECO_PARTS, SUBWAY_SPACING, GRACE_MONTHS,
     isZone, isRoad, isRail, sizeOf, anchorOf, footprint, rank, unlocked, newAt, requirements,
     create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite,
-    hasPolicy, setPolicy, policyCost, goalReached
+    hasPolicy, setPolicy, policyCost, goalReached,
+    Region, COMPLEXES, TRADE_RANK, MOOD_BASE, hasDeal, setDeal, mayTrade, linkStrength,
+    upkeepOf, ticketsOf, bonus, unitLook, metricKind, metricValue, peopleNear, transfersNear, sitePreview
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Sim;

@@ -74,9 +74,9 @@
   const pointers = new Map();
   const keys = new Set();
   const view = {
-    overlay: 'none', preview: [], markers: [], radius: null, underground: false, tubeHint: false,
+    overlay: 'none', preview: [], markers: [], radius: null, underground: false, tubeHint: false, railHint: false,
     light: { night: false, tint: null, shadow: 0.28 },
-    cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), plane: null
+    cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), planes: []
   };
 
   // Beim Tunnelbau (und in der Ansicht „Untergrund“) wird die Stadt durchsichtig
@@ -84,6 +84,8 @@
   function updateViewMode() {
     view.underground = view.overlay === 'tunnel' || digging();
     view.tubeHint = !view.underground && tool.id === T.SUBSTATION;
+    // Beim Bahnbau sieht man, welche Strecken wohin führen
+    view.railHint = !view.underground && (tool.id === T.RAIL || tool.id === T.STATION);
   }
   // Im Untergrund schüttet der Abriss Tunnel zu, statt oben etwas abzureißen
   const activeTool = () => (tool.id === Sim.BULLDOZE && view.underground ? Sim.UNTUBE : tool.id);
@@ -153,10 +155,11 @@
     const diff = budget.income - budget.upkeep;
     $('balance').textContent = `${diff >= 0 ? '+' : ''}${euro(diff)} / Monat`;
     $('balance').className = diff < 0 ? 'bad' : diff > 0 ? 'good' : '';
-    $('balance').title = `Steuern ${euro(budget.income - budget.tickets - budget.fares - budget.fees - budget.fund)} · ` +
+    $('balance').title = `Steuern ${euro(budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade)} · ` +
+      `Handel ${euro(budget.trade)} · Einkauf ${euro(budget.imports)} · ` +
       `Eintritt ${euro(budget.tickets)} · Fahrgeld ${euro(budget.fares)} · Gebühren ${euro(budget.fees)} · ` +
       `Klimafonds ${euro(budget.fund)} · ` +
-      `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs)} · Verwaltung ${euro(budget.admin)} · ` +
+      `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs - budget.imports)} · Verwaltung ${euro(budget.admin)} · ` +
       `Umweltprogramme ${euro(budget.programs)}`;
     const rated = st.pop >= 100;
     $('ecoGrade').textContent = rated ? st.eco.grade : '–';
@@ -205,6 +208,46 @@
     toast(text);
   }
 
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  // Kleine Säulen für die letzten Monate; der jüngste Monat steht rechts
+  function chart(parent, series) {
+    const width = 224, height = 46, slots = 24;
+    const top = series.unit === '%' ? 100 : Math.max(1, ...series.values);
+    const box = element(parent, 'figure', undefined, 'chart');
+    element(box, 'figcaption', `${series.label}: ${series.text}`);
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `${series.label}, Verlauf über ${series.values.length} Monate`);
+    const step = width / slots;
+    series.values.forEach((value, k) => {
+      const bar = document.createElementNS(SVG, 'rect');
+      const h = Math.max(1, (value / top) * (height - 2));
+      bar.setAttribute('x', ((slots - series.values.length + k) * step + 1).toFixed(1));
+      bar.setAttribute('y', (height - h).toFixed(1));
+      bar.setAttribute('width', (step - 2).toFixed(1));
+      bar.setAttribute('height', h.toFixed(1));
+      const tip = document.createElementNS(SVG, 'title');
+      const ago = series.values.length - 1 - k;
+      tip.textContent = `${ago ? `vor ${ago} ${ago === 1 ? 'Monat' : 'Monaten'}` : 'zuletzt'}: ${Report.format(value, series.unit)}`;
+      bar.appendChild(tip);
+      svg.appendChild(bar);
+    });
+    box.appendChild(svg);
+    const span = series.values.length === 1 ? '1 Monat' : `${series.values.length} Monate`;
+    element(box, 'small', `${span}${series.unit === '%' ? '' : ` · Höchstwert ${Report.format(Math.max(...series.values), series.unit)}`}`);
+  }
+
+  function definitions(parent, rows) {
+    if (!rows.length) return;
+    const list = element(parent, 'dl');
+    for (const [key, value] of rows) {
+      element(list, 'dt', key);
+      element(list, 'dd', String(value));
+    }
+  }
+
   function showInfo(x, y) {
     let i = y * Sim.SIZE + x;
     if (Sim.sizeOf(state.type[i]) > 1) i = Sim.anchorOf(state, i);
@@ -213,7 +256,7 @@
     const b = Sim.BUILDINGS[type];
     let title = type === T.NONE ? terrain : b.name;
     if (type === T.ROAD && state.terrain[i] === 1) title = 'Brücke';
-    let subtitle = '', hint = '';
+    let subtitle = '', hint = '', report = null;
     const rows = [], checks = [];
 
     if (Sim.isZone(type)) {
@@ -232,24 +275,11 @@
         if (!hint && checks.every((c) => c.ok)) hint = 'Alles erfüllt – das Gebäude wächst mit der Zeit.';
       }
     } else if (type !== T.NONE && type !== T.RUBBLE) {
-      const people = (v) => `${v.toLocaleString('de-DE')} Menschen`;
-      rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
-      if (b.co2 !== undefined) {
-        rows.push(['Auslastung', `${Math.round(state.load[i] * 100)} %`]);
-        rows.push(['CO₂', b.co2 === 0 ? 'keins' : b.co2 <= 0.1 ? 'sehr wenig' : b.co2 < 1 ? 'mittel' : 'sehr viel']);
-      }
-      if (b.sewage) rows.push(['Klärt Abwasser für', people(b.sewage)]);
-      if (b.recycle) rows.push(['Verwertet Müll für', people(b.recycle)]);
-      if (b.burn) rows.push(['Verbrennt Müll für', people(b.burn)]);
-      if (type === T.SUBSTATION && state.active[i]) {
-        rows.push(['Linie', `U${state.line[i]}`]);
-        rows.push(['Fahrgäste', `${Math.round(state.riders[i]).toLocaleString('de-DE')} am Tag`]);
-      }
-      if (b.tickets) rows.push(['Einnahmen', euro(state.active[i] ? Math.min(b.tickets[1], state.stats.pop * b.tickets[0]) : 0)]);
-      if (b.power) rows.push(['Leistung', b.power]);
-      if (b.use) rows.push(['Stromverbrauch', b.use]);
-      if (b.radius) rows.push(['Reichweite', `${b.radius} Felder`]);
-      subtitle = b.desc || '';
+      if (!Sim.isRoad(type) && !Sim.isRail(type)) report = Report.objectStats(state, i);
+      else rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
+      if (report) title = report.title;
+      // Eine Großanlage hat ihre eigene Beschreibung
+      subtitle = (report && report.complex && report.complex.about) || b.desc || '';
       if (state.work[i]) hint = 'Wird gerade gebaut.';
       else if (b.use && !state.powered[i]) hint = 'Ohne Strom außer Betrieb.';
       else if (type === T.STATION && !state.active[i]) hint = 'Keine Verbindung: Gleise zu einem zweiten Bahnhof oder zum Kartenrand legen.';
@@ -257,6 +287,7 @@
         hint = `Fährt noch nicht: per Tunnel mit einer zweiten Station verbinden, mindestens ${Sim.SUBWAY_SPACING} Felder entfernt.`;
       } else if (b.co2 !== undefined && !state.load[i]) hint = 'In Bereitschaft: Gerade reicht anderer, sauberer Strom.';
     }
+    // Lage-Werte stehen bei Gebäuden mit Statistik unter einer eigenen Überschrift
     if (state.tube[i]) rows.push(['U-Bahn-Tunnel', state.line[i] ? `Linie U${state.line[i]}` : 'noch ohne Station']);
     if (Sim.isZone(type)) rows.push(['Wege ohne Auto', `${Math.round(state.transit[i] * 100)} %`]);
     if (Sim.isRoad(type)) rows.push(['Verkehr', `${Math.round(state.traffic[i] * 100)} % Auslastung`]);
@@ -268,28 +299,42 @@
     }
 
     const box = $('info');
+    // Das Fenster wird jeden Monat neu gefüllt; wer gescrollt hat, bleibt an der Stelle
+    const at = `${x},${y}`, scrolled = box.dataset.at === at ? box.scrollTop : 0;
+    box.dataset.at = at;
     box.textContent = '';
-    const add = (parent, tag, text, className) => {
-      const el = document.createElement(tag);
-      if (text !== undefined) el.textContent = text;
-      if (className) el.className = className;
-      parent.appendChild(el);
-      return el;
-    };
-    add(box, 'h2', title);
-    if (subtitle) add(box, 'p', subtitle, 'sub');
-    const list = add(box, 'dl');
-    for (const [key, value] of rows) {
-      add(list, 'dt', key);
-      add(list, 'dd', String(value));
+    element(box, 'h2', title);
+    if (subtitle) element(box, 'p', subtitle, 'sub');
+    if (report) {
+      if (hint) element(box, 'p', hint, 'hint');
+      const unit = report.complex;
+      if (unit && unit.name) {
+        element(box, 'p', `★ Großanlage aus ${unit.members} × ${b.name}. ${unit.bonus}`, 'unit');
+      }
+      if (unit && unit.next) {
+        element(box, 'p', `Noch ${unit.next.missing} × ${b.name} direkt daneben: ${unit.next.name}. ${unit.next.bonus}`, 'next');
+      }
+      definitions(box, report.rows);
+      if (report.series) chart(box, report.series);
+      element(box, 'h3', 'Standort');
+      definitions(box, rows);
+    } else {
+      definitions(box, rows);
     }
     if (checks.length) {
-      add(box, 'h3', `Für Stufe ${level + 1}`);
-      const ul = add(box, 'ul', undefined, 'checks');
-      for (const check of checks) add(ul, 'li', `${check.ok ? '✓' : '✗'} ${check.text}`, check.ok ? 'ok' : 'open');
+      element(box, 'h3', `Für Stufe ${level + 1}`);
+      const ul = element(box, 'ul', undefined, 'checks');
+      for (const check of checks) element(ul, 'li', `${check.ok ? '✓' : '✗'} ${check.text}`, check.ok ? 'ok' : 'open');
     }
-    if (hint) add(box, 'p', hint, 'hint');
+    if (hint && !report) element(box, 'p', hint, 'hint');
+    const voice = Report.homeVoice(state, i);
+    if (voice) {
+      const quote = element(box, 'blockquote', undefined, `mood-${voice.mood}`);
+      element(quote, 'p', `„${voice.text}“`);
+      element(quote, 'cite', `${voice.name}, ${voice.age}, wohnt hier`);
+    }
     box.hidden = false;
+    box.scrollTop = scrolled;
   }
 
   /* ---------- Werkzeuge ---------- */
@@ -341,6 +386,15 @@
       $('tools').appendChild(button);
     }
     for (const t of TOOLS) if (!t.button) toolButton(t);
+    for (const [id, name, icon, open] of [
+      ['tradeButton', 'Handel', '⇄', () => showTrade()],
+      ['cityButton', 'Stadtbericht', '☰', () => showCity()]
+    ]) {
+      const button = makeButton('panelButton', [['span', icon, 'icon'], ['span', name, 'name']]);
+      button.id = id;
+      button.addEventListener('click', () => { button.blur(); open(); });
+      $('tools').appendChild(button);
+    }
   }
 
   function showCategory(id) {
@@ -458,13 +512,46 @@
     tip.textContent = count
       ? `${euro(total)}${fields > 1 ? ` · ${fields} Felder` : ''}${total > state.money && tool.id !== Sim.BULLDOZE ? ' · zu teuer' : ''}`
       : reason;
+    const site = count && Sim.sitePreview(state, hover[0], hover[1], tool.id);
+    if (site) tip.textContent += siteText(site).map((line) => `\n${line}`).join('');
     tip.style.left = `${Number(tip.dataset.x || 0) + 16}px`;
     tip.style.top = `${Number(tip.dataset.y || 0) + 16}px`;
     tip.hidden = false;
   }
 
+  const sideName = (id) => Sim.Region.SIDES.find((side) => side.id === id).name;
+  const neighborAt = (side) => state.partners.find((p) => p.side === side).name;
+  const fieldsText = (n) => `${n} ${n === 1 ? 'Feld' : 'Felder'}`;
+
+  // Was bringt dieser Standort? Zeilen für das Schild an der Maus
+  function siteText(site) {
+    const lines = [];
+    if (site.upgrade) lines.push(`★ Wird zu: ${site.name} (alle Gebäude werden umgebaut)`);
+    else if (site.name) lines.push(`Wird Teil der Anlage: ${site.name}`);
+    else if (site.next) {
+      lines.push(`${site.members > 1 ? `${site.members} nebeneinander` : 'Einzeln'} · ab ${site.next.count} direkt nebeneinander: ${site.next.name}`);
+    }
+    if (tool.id === T.HARBOR) lines.push(site.sea ? '✓ Wasserweg nach Übersee' : '✗ Gewässer ohne Ausfahrt, kein Überseehandel');
+    if (tool.id === T.STATION) {
+      if (site.track) {
+        const to = site.sides.map((side) => `${neighborAt(side)} (${sideName(side)})`);
+        if (to.length) lines.push(`✓ Gleis führt nach ${to.join(', ')}`);
+        if (site.others) lines.push(`✓ Gleis zu ${site.others} ${site.others === 1 ? 'weiteren Bahnhof' : 'weiteren Bahnhöfen'}`);
+        if (!to.length && !site.others) lines.push('✗ Das Gleis hier endet im Nichts');
+      } else {
+        lines.push(`✗ Noch kein Gleis · nächster Kartenrand: ${sideName(site.nearest.side)}, ${fieldsText(site.nearest.distance)}`);
+      }
+      const nearby = [];
+      if (site.transfers.subway >= 0) nearby.push(`U-Bahn ${fieldsText(site.transfers.subway)}`);
+      if (site.transfers.bus >= 0) nearby.push(`Bus ${fieldsText(site.transfers.bus)}`);
+      lines.push(nearby.length ? `Umsteigen: ${nearby.join(', ')}` : 'Kein U-Bahn- oder Bus-Umstieg in der Nähe');
+    }
+    return lines;
+  }
+
   function applyBuild(tiles) {
     const result = Sim.build(state, tiles, activeTool());
+    if (result.formed) toast(`★ ${result.formed}: Die Gebäude wurden zu einer Großanlage umgebaut.`, 'good');
     if (result.broke) notice('Dafür reicht das Geld nicht.');
     else if (!result.built && result.reason) notice(result.reason);
     if (result.built) { updateHud(); save(); playerChanged(); }
@@ -638,6 +725,176 @@
   $('ecoButton').addEventListener('click', showEco);
   $('ecoClose').addEventListener('click', () => { $('eco').hidden = true; });
 
+  /* ---------- Handel ---------- */
+  const signed = (v) => `${v >= 0 ? '+' : '−'}${euro(Math.abs(v))}`;
+
+  // Karte dorthin, wo die Verbindung die Stadt verlässt
+  function showSide(side) {
+    const link = state.links.sides[side];
+    const mid = Sim.SIZE >> 1, last = Sim.SIZE - 1;
+    const at = link.rail >= 0 ? link.rail : link.road;
+    const [x, y] = at >= 0 ? [at % Sim.SIZE, (at / Sim.SIZE) | 0]
+      : { north: [mid, 1], east: [last - 1, mid], south: [mid, last - 1], west: [1, mid] }[side];
+    renderer.centerOn(x, y);
+    clampCamera();
+    marker = { x, y, until: performance.now() + 9000 };
+  }
+
+  function renderTrade() {
+    const budget = Sim.computeBudget(state);
+    $('tradeSummary').textContent = Sim.mayTrade(state)
+      ? `Handel bringt ${euro(budget.trade)} und kostet ${euro(budget.imports)} im Monat. ` +
+        'Führe Straßen oder Gleise bis zum Kartenrand. Über die Bahn läuft mehr als doppelt so viel.'
+      : `Verträge gibt es ab der Stufe „${Sim.RANK_NAMES[Sim.TRADE_RANK - 1]}“. Straßen und Gleise zum Kartenrand kannst du schon legen.`;
+
+    const list = $('tradePartners');
+    list.textContent = '';
+    for (const partner of Report.tradeOverview(state)) {
+      const card = element(list, 'article', undefined, `partner${partner.strength ? ' connected' : ''}`);
+      const head = element(card, 'header');
+      element(head, 'h3', partner.name);
+      element(head, 'span', partner.direction ? `${partner.kind} im ${partner.direction}` : partner.kind);
+      element(card, 'p', partner.text, 'about');
+      const status = element(card, 'ul', undefined, 'checks');
+      for (const line of partner.status) element(status, 'li', `${line.ok ? '✓' : '✗'} ${line.text}`, line.ok ? 'ok' : 'open');
+      if (partner.strength) {
+        element(card, 'p', `Anschlussstärke ${partner.strength.toLocaleString('de-DE')} – bestimmt die Höchstmengen`, 'strength');
+      }
+      if (partner.side) {
+        const show = element(card, 'button', 'Auf der Karte zeigen', 'show');
+        show.type = 'button';
+        show.addEventListener('click', () => { $('trade').hidden = true; showSide(partner.side); });
+      }
+      for (const offer of partner.offers) {
+        const row = element(card, 'label', undefined, `program${offer.available ? '' : ' locked'}${offer.on ? ' on' : ''}`);
+        const box = element(row, 'input');
+        box.type = 'checkbox';
+        box.checked = offer.on;
+        box.disabled = !offer.available;
+        const text = element(row, 'span');
+        element(text, 'b', offer.name);
+        element(text, 'small', offer.effect);
+        if (offer.status) element(text, 'small', offer.status, 'now');
+        else if (offer.volume) element(text, 'small', `Bis zu ${offer.volume.toLocaleString('de-DE')} im Monat`, 'now');
+        element(row, 'em', offer.on && offer.money ? signed(offer.money) : '');
+        box.addEventListener('change', () => {
+          Sim.setDeal(state, offer.id, box.checked);
+          save();
+          playerChanged();
+          updateHud();
+          renderTrade();
+        });
+      }
+    }
+  }
+
+  function showTrade() {
+    keys.clear();
+    drag = null;
+    renderTrade();
+    $('trade').hidden = false;
+  }
+  $('tradeClose').addEventListener('click', () => { $('trade').hidden = true; });
+
+  /* ---------- Stadtbericht ---------- */
+  let cityTab = 'voices';
+  const points = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`;
+
+  // Karte zum Haus oder Gebäude und das Info-Fenster dazu öffnen
+  function visit(x, y) {
+    $('city').hidden = true;
+    selectTool(TOOLS[0]);
+    showCategory(null);
+    renderer.centerOn(x, y);
+    clampCamera();
+    marker = { x, y, until: performance.now() + 6000 };
+    selected = [x, y];
+    showInfo(x, y);
+  }
+
+  function renderVoices(body) {
+    const st = state.stats, result = Report.voices(state, 6);
+    if (!result.voices.length) {
+      element(body, 'p', 'Noch wohnt niemand in deiner Stadt.');
+      return;
+    }
+    const columns = element(body, 'div', undefined, 'columns');
+    const left = element(columns, 'section');
+    element(left, 'h3', `Zufriedenheit: ${st.happiness} %`);
+    element(left, 'p', `Grundstimmung ${Sim.MOOD_BASE} Punkte, dazu:`, 'fact');
+    const factors = st.moods.filter((m) => Math.abs(m.points) >= 0.05).sort((a, b) => a.points - b.points);
+    const most = Math.max(5, ...factors.map((m) => Math.abs(m.points)));
+    for (const mood of factors) {
+      meter(left, mood.name, Math.abs(mood.points) / most, points(mood.points), mood.points >= 0 ? 'fine' : 'poor');
+    }
+    for (const [title, list, tone, empty] of [
+      ['Worüber geklagt wird', result.concerns, 'poor', 'Niemand klagt.'],
+      ['Was gefällt', result.praise, 'fine', 'Noch nichts Besonderes.']
+    ]) {
+      element(left, 'h3', title);
+      if (!list.length) element(left, 'p', empty, 'fact');
+      for (const topic of list) meter(left, topic.title, topic.share, percent(topic.share), tone);
+    }
+    element(left, 'p', 'Anteil der Einwohner, die das betrifft.', 'fact');
+
+    const right = element(columns, 'section');
+    element(right, 'h3', 'Stimmen aus der Stadt');
+    for (const voice of result.voices) {
+      const card = element(right, 'button', undefined, `voice mood-${voice.mood}`);
+      card.type = 'button';
+      element(card, 'q', voice.text);
+      element(card, 'span', `${voice.name}, ${voice.age} · ${voice.title} · zum Haus ›`);
+      card.addEventListener('click', () => visit(voice.x, voice.y));
+    }
+  }
+
+  function renderObjects(body) {
+    const groups = Report.cityObjects(state);
+    if (!groups.length) {
+      element(body, 'p', 'Noch gibt es keine Gebäude mit eigener Statistik.');
+      return;
+    }
+    element(body, 'p', 'Klick auf eine Art, dann auf ein Gebäude: Die Karte zeigt es mit Verlauf.', 'fact');
+    for (const group of groups) {
+      const box = element(body, 'details', undefined, 'objects');
+      const head = element(box, 'summary');
+      element(head, 'b', `${group.name} (${group.items.length})`);
+      element(head, 'span', `${group.metric.label}: ${group.summary} · Unterhalt ${euro(group.upkeep)}`);
+      const list = element(box, 'div', undefined, 'items');
+      group.items.forEach((item, k) => {
+        const x = item.a % Sim.SIZE, y = (item.a / Sim.SIZE) | 0;
+        const button = element(list, 'button', `${item.unit || `Nr. ${k + 1}`} · ${item.text}`);
+        button.type = 'button';
+        button.addEventListener('click', () => visit(x, y));
+      });
+    }
+  }
+
+  function renderCity() {
+    for (const button of document.querySelectorAll('[data-tab]')) {
+      const on = button.dataset.tab === cityTab;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', String(on));
+    }
+    const body = $('cityBody');
+    body.textContent = '';
+    if (cityTab === 'voices') renderVoices(body);
+    else renderObjects(body);
+  }
+
+  function showCity(tab) {
+    keys.clear();
+    drag = null;
+    if (tab) cityTab = tab;
+    renderCity();
+    $('city').hidden = false;
+  }
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    button.addEventListener('click', () => { cityTab = button.dataset.tab; renderCity(); });
+  }
+  $('happyButton').addEventListener('click', () => { $('happyButton').blur(); showCity('voices'); });
+  $('cityClose').addEventListener('click', () => { $('city').hidden = true; });
+
   /* ---------- Tageszeit ---------- */
   const LIGHT_KEY = 'stadtbaumeister.light';
   const DAY_LENGTH = 240;
@@ -799,7 +1056,7 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
-  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco'].some((id) => !$(id).hidden);
+  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco', 'trade', 'city'].some((id) => !$(id).hidden);
 
   function setOverlay(value) {
     view.overlay = value;
