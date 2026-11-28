@@ -44,6 +44,11 @@
     [T.FUNPARK]: 40, [T.STADIUM]: 25, [T.TVTOWER]: 25, [T.ZOO]: 20, [T.MUSEUM]: 12, [T.THEATER]: 10,
     [T.MARINA]: 8, [T.CITYPARK]: 8, [T.POOL]: 6, [T.MARKET]: 5, [T.CINEMA]: 4
   };
+  // Land dazukaufen: Jedes Mal kommt rund um die Karte ein Streifen dazu
+  const LAND_STEP = 6;
+  const LAND = [{ cost: 30000, rank: 4 }, { cost: 70000, rank: 5 }];
+  const MAX_SIZE = SIZE + 2 * LAND_STEP * LAND.length;
+
   const LOG_MONTHS = 24;
   const LOG_LIMIT = 400;
 
@@ -355,20 +360,52 @@
     const vertical = rand(s) < 0.5;
     const base = n * (rand(s) < 0.5 ? 0.22 : 0.76);
     const phase = rand(s) * 6.28;
+    const river = { vertical, base, phase };
     for (let a = 0; a < n; a++) {
-      const c = Math.round(base + Math.sin(a / 8 + phase) * 4 + Math.sin(a / 3.7) * 1.2);
+      const c = riverAt(river, a);
       for (let w = 0; w < 3; w++) {
         const b = c + w;
         if (b < 0 || b >= n) continue;
         s.terrain[vertical ? a * n + b : b * n + a] = TERRAIN.WATER;
       }
     }
+    return river;
+  }
+
+  const riverAt = (river, a) => Math.round(river.base + Math.sin(a / 8 + river.phase) * 4 + Math.sin(a / 3.7) * 1.2);
+
+  // Der Verlauf des Flusses der ursprünglichen Karte, auch über ihren Rand hinaus
+  function riverOf(seed) {
+    return generateTerrain({
+      size: SIZE, seed, rng: seed, terrain: new Uint8Array(SIZE * SIZE), variant: new Uint8Array(SIZE * SIZE)
+    });
+  }
+
+  // Alles, was je Feld gespeichert oder berechnet wird
+  function tileArrays(count) {
+    const out = { unit: new Int32Array(count) };
+    for (const key of [
+      'tube',          // U-Bahn-Tunnel unter dem Feld
+      'terrain', 'type', 'level', 'burning', 'variant',
+      'part',          // Lage innerhalb eines großen Gebäudes
+      'style',         // Bauart eines Zonengebäudes: Wohlstand * 8 + Entwurf * 2 + Farbe
+      'work',          // Monate, die noch gebaut wird
+      // abgeleitete Werte
+      'powered', 'access', 'police', 'fire', 'school', 'hospital', 'active',
+      'line',          // Nummer der U-Bahn-Linie unter dem Feld
+      'tier'           // Ausbaustufe der Großanlage
+    ]) out[key] = new Uint8Array(count);
+    for (const key of [
+      'load',          // Auslastung eines Kraftwerks von 0 bis 1
+      'riders',        // Fahrgäste je U-Bahn-Station
+      'railRiders',    // Fahrgäste je Bahnhof
+      'flow',          // Passagiere je Flughafen bzw. Container je Hafen
+      'charging', 'pollution', 'crime', 'value', 'leisure', 'traffic', 'congestion', 'transit'
+    ]) out[key] = new Float32Array(count);
+    return out;
   }
 
   function create(seed, size = SIZE) {
-    const n2 = size * size;
-    const bytes = () => new Uint8Array(n2);
-    const floats = () => new Float32Array(n2);
     const s = {
       size,
       seed: seed >>> 0,
@@ -385,25 +422,9 @@
       trade: 0,        // abgeschlossene Handelsverträge (Bitmuster)
       log: new Map(),  // Verlauf je Gebäude: Ecke -> { type, built, values }
       partners: Region.partnersFor(seed >>> 0),
-      // Großanlagen: je Feld die Ecke des ersten Gebäudes der Einheit und ihre Ausbaustufe
-      unit: new Int32Array(n2), tier: bytes(), groups: new Map(),
+      groups: new Map(),   // Großanlagen (je Feld stehen Einheit und Stufe in `unit` und `tier`)
       links: null,         // Fernanschlüsse an den Kartenrändern
-      railRiders: floats(), // Fahrgäste je Bahnhof
-      flow: floats(),      // Passagiere je Flughafen bzw. Container je Hafen
-      tube: bytes(),   // U-Bahn-Tunnel unter dem Feld
-      terrain: bytes(), type: bytes(), level: bytes(), burning: bytes(), variant: bytes(),
-      part: bytes(),   // Lage innerhalb eines großen Gebäudes
-      style: bytes(),  // Bauart eines Zonengebäudes: Wohlstand * 8 + Entwurf * 2 + Farbe
-      work: bytes(),   // Monate, die noch gebaut wird
-      // abgeleitete Werte
-      powered: bytes(), access: bytes(), police: bytes(), fire: bytes(), school: bytes(),
-      hospital: bytes(), active: bytes(),
-      line: bytes(),       // Nummer der U-Bahn-Linie unter dem Feld
-      load: floats(),      // Auslastung eines Kraftwerks von 0 bis 1
-      riders: floats(),    // Fahrgäste je U-Bahn-Station
-      charging: floats(),
-      pollution: floats(), crime: floats(), value: floats(), leisure: floats(),
-      traffic: floats(), congestion: floats(), transit: floats(),
+      ...tileArrays(size * size),
       stats: {},
       budget: { income: 0, upkeep: 0, tickets: 0, admin: 0, fees: 0, fares: 0, fund: 0, programs: 0, trade: 0, imports: 0 }
     };
@@ -588,11 +609,15 @@
 
   /* ---------- Abgeleitete Werte ---------- */
   function forRadius(s, cx, cy, r, fn) {
-    const n = s.size, limit = r + 0.5;
-    for (let y = Math.max(0, Math.ceil(cy - limit)); y <= Math.min(n - 1, Math.floor(cy + limit)); y++) {
-      for (let x = Math.max(0, Math.ceil(cx - limit)); x <= Math.min(n - 1, Math.floor(cx + limit)); x++) {
-        const d = Math.hypot(x - cx, y - cy);
-        if (d <= limit) fn(y * n + x, d);
+    const n = s.size, limit = r + 0.5, reach = limit * limit;
+    const x0 = Math.max(0, Math.ceil(cx - limit)), x1 = Math.min(n - 1, Math.floor(cx + limit));
+    const y0 = Math.max(0, Math.ceil(cy - limit)), y1 = Math.min(n - 1, Math.floor(cy + limit));
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - cy;
+      for (let x = x0; x <= x1; x++) {
+        // Diese Schleife läuft millionenfach: Math.hypot wäre hier viel langsamer
+        const dx = x - cx, square = dx * dx + dy * dy;
+        if (square <= reach) fn(y * n + x, Math.sqrt(square));
       }
     }
   }
@@ -1815,6 +1840,150 @@
     }
   }
 
+  /* ---------- Land dazukaufen ---------- */
+  // Was kostet der nächste Streifen, und ab wann gibt es ihn? null = die Karte ist ganz ausgebaut
+  function landOffer(s) {
+    const next = LAND[(s.size - SIZE) / (2 * LAND_STEP)];
+    if (!next) return null;
+    const size = s.size + 2 * LAND_STEP;
+    return {
+      size, cost: next.cost, rank: next.rank, tiles: size * size - s.size * s.size,
+      unlocked: s.sandbox || rank(s) >= next.rank, affordable: s.money >= next.cost
+    };
+  }
+
+  function buyLand(s) {
+    const offer = landOffer(s);
+    const refuse = (reason) => ({ ok: false, reason });
+    if (!offer) return refuse('Mehr Land gibt es nicht');
+    if (!offer.unlocked) return refuse(`Erst ab Stufe „${RANK_NAMES[offer.rank - 1]}“`);
+    if (!offer.affordable) return refuse('Dafür reicht das Geld nicht');
+    s.money -= offer.cost;
+    expand(s, LAND_STEP);
+    return { ok: true, offset: LAND_STEP, cost: offer.cost };
+  }
+
+  // Wo verlassen Straßen und Gleise die Karte? Diese Strecken führen im neuen Land weiter
+  function edgeRoutes(s) {
+    const n = s.size, routes = [];
+    const sides = [
+      { at: (k) => k, dx: 0, dy: -1 },
+      { at: (k) => k * n + n - 1, dx: 1, dy: 0 },
+      { at: (k) => (n - 1) * n + k, dx: 0, dy: 1 },
+      { at: (k) => k * n, dx: -1, dy: 0 }
+    ];
+    for (const fits of [isRoad, isRail]) {
+      const seen = new Uint8Array(s.type.length);
+      for (let start = 0; start < s.type.length; start++) {
+        if (seen[start] || !fits(s.type[start])) continue;
+        const net = new Set(component(s, start, (j) => fits(s.type[j]), seen));
+        for (const { at, dx, dy } of sides) {
+          const edge = [];
+          for (let k = 0; k < n; k++) if (net.has(at(k))) edge.push(k);
+          if (!edge.length) continue;
+          // Strecken, die quer auf den Rand zulaufen; mehrere nebeneinander ergeben nur eine Fortsetzung
+          const runs = [];
+          for (const k of edge) {
+            if (!net.has(at(k) - dy * n - dx)) continue;
+            const run = runs[runs.length - 1];
+            if (run && run[run.length - 1] === k - 1) run.push(k);
+            else runs.push([k]);
+          }
+          const picks = runs.flatMap((run) => (run.length > 2 ? [run[run.length >> 1]] : run));
+          // Verläuft das Netz nur am Rand entlang, reicht eine Stelle, damit der Anschluss bleibt
+          if (!picks.length) picks.push(edge[edge.length >> 1]);
+          for (const k of picks) {
+            routes.push({ i: at(k), dx, dy, rail: fits === isRail, avenue: s.type[at(k)] === T.AVENUE });
+          }
+        }
+      }
+    }
+    return routes;
+  }
+
+  // Glattes Rauschen, das nur von der Karte und der Lage abhängt, nicht vom Spielzufall
+  function landNoise(seed, x, y, cell, salt) {
+    const gx = x / cell, gy = y / cell, x0 = Math.floor(gx), y0 = Math.floor(gy);
+    const smooth = (t) => t * t * (3 - 2 * t);
+    const fx = smooth(gx - x0), fy = smooth(gy - y0);
+    const point = (i, j) => Region.mix(seed + salt, Region.mix(i + 1000, j + 1000)) / 4294967296;
+    const top = point(x0, y0) + (point(x0 + 1, y0) - point(x0, y0)) * fx;
+    const bottom = point(x0, y0 + 1) + (point(x0 + 1, y0 + 1) - point(x0, y0 + 1)) * fx;
+    return top + (bottom - top) * fy;
+  }
+
+  // Der neue Streifen: viel Wiese, etwas Wald; Fluss und Seen am alten Rand setzen sich fort
+  function growLand(s, m) {
+    const n = s.size, old = n - 2 * m;
+    const origin = (n - SIZE) / 2; // um so viel ist die erste Karte inzwischen verschoben
+    const river = riverOf(s.seed);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const cx = clamp(x, m, m + old - 1), cy = clamp(y, m, m + old - 1);
+        const away = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+        if (!away) continue;
+        const i = y * n + x, wx = x - origin, wy = y - origin;
+        const across = river.vertical ? wx : wy, from = riverAt(river, river.vertical ? wy : wx);
+        const spill = s.terrain[cy * n + cx] === TERRAIN.WATER && away <= 1 + Math.floor(landNoise(s.seed, wx, wy, 3, 2) * 3);
+        if (spill || (across >= from && across < from + 3)) s.terrain[i] = TERRAIN.WATER;
+        else if (landNoise(s.seed, wx, wy, 5, 1) > 0.72) s.terrain[i] = TERRAIN.FOREST;
+        s.variant[i] = Region.mix(s.seed, Region.mix(wx + 1000, wy + 1000)) & 255;
+      }
+    }
+    // Was bisher bis zum Rand reichte, muss weiter dorthin reichen: sonst verlöre ein Hafen seinen Seeweg
+    const wet = (j) => s.terrain[j] === TERRAIN.WATER;
+    const far = m + old - 1;
+    for (const [at, dx, dy] of [
+      [(k) => [m + k, m], 0, -1], [(k) => [far, m + k], 1, 0], [(k) => [m + k, far], 0, 1], [(k) => [m, m + k], -1, 0]
+    ]) {
+      for (let k = 0; k < old; k++) {
+        const [x, y] = at(k);
+        if (!wet(y * n + x)) continue;
+        if (exitsOf(s, component(s, y * n + x, wet, new Uint8Array(n * n))).size) continue;
+        for (let step = 1; step <= m; step++) s.terrain[(y + dy * step) * n + x + dx * step] = TERRAIN.WATER;
+      }
+    }
+  }
+
+  function expand(s, m) {
+    const old = s.size, n = old + 2 * m;
+    const routes = edgeRoutes(s);
+    const before = Object.fromEntries(ARRAYS.map((key) => [key, s[key]]));
+    const move = (i) => (((i / old) | 0) + m) * n + (i % old) + m;
+
+    s.size = n;
+    Object.assign(s, tileArrays(n * n));
+    for (const key of ARRAYS) {
+      for (let i = 0; i < old * old; i++) s[key][move(i)] = before[key][i];
+    }
+    s.log = new Map([...s.log].map(([a, entry]) => [move(a), entry]));
+    growLand(s, m);
+
+    for (const route of routes) {
+      let x = (route.i % old) + m, y = ((route.i / old) | 0) + m;
+      for (let step = 0; step < m; step++) {
+        x += route.dx;
+        y += route.dy;
+        const j = y * n + x, there = s.type[j];
+        const crossing = there === T.CROSSING || (route.rail ? isRoad(there) : there === T.RAIL);
+        s.type[j] = crossing ? T.CROSSING : route.rail ? T.RAIL : route.avenue ? T.AVENUE : T.ROAD;
+        if (s.terrain[j] === TERRAIN.FOREST) s.terrain[j] = TERRAIN.GRASS;
+      }
+    }
+    recompute(s);
+  }
+
+  // Welcher Anteil des Festlands ist noch unbebaut?
+  function freeShare(s) {
+    let land = 0, free = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      if (s.terrain[i] === TERRAIN.WATER) continue;
+      land++;
+      if (s.type[i] === T.NONE) free++;
+    }
+    return land ? free / land : 0;
+  }
+
   /* ---------- Standort prüfen ---------- */
   // Nahverkehr in der Nähe, zum Umsteigen
   function transfersNear(s, tiles, reach = 3) {
@@ -1939,6 +2108,10 @@
     if (s.disasters && st.pop > 200 && !has(T.FIRE)) return 'Ohne Feuerwehr kann ein Brand viel zerstören.';
     if (s.tax > 12) return 'Hohe Steuern schrecken Zuzügler ab.';
     if (st.pop > 1000 && st.eco.score < 55) return 'Dein Öko-Index ist niedrig. Der Knopf „Umwelt“ oben zeigt, wo es hakt.';
+    const more = landOffer(s);
+    if (more && more.unlocked && st.pop > 2000 && freeShare(s) < 0.2) {
+      return 'Das Bauland wird knapp: Unter „Land kaufen“ erweiterst du die Karte.';
+    }
     if (st.pop > 600 && !s.trade && mayTrade(s)) {
       return 'Handel lohnt sich: Führe eine Straße oder ein Gleis bis zum Kartenrand und öffne „Handel“.';
     }
@@ -1981,7 +2154,8 @@
 
   function serialize(s) {
     const out = {
-      version: 4, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
+      // Fassung 5 nur für vergrößerte Karten: Alle anderen Stände bleiben wie bisher
+      version: s.size > SIZE ? 5 : 4, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
       month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget,
       policies: s.policies, goals: s.goals, grace: s.grace, trade: s.trade,
       log: [...s.log].sort((a, b) => a[0] - b[0]).map(([a, entry]) => [a, entry.built, ...entry.values])
@@ -2024,7 +2198,8 @@
 
   function deserialize(json) {
     const d = JSON.parse(json);
-    if (!d || ![1, 2, 3, 4].includes(d.version) || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
+    const sizes = d && d.version === 5 ? LAND.map((_, k) => SIZE + 2 * LAND_STEP * (k + 1)) : [SIZE];
+    if (!d || ![1, 2, 3, 4, 5].includes(d.version) || !sizes.includes(d.size)) throw new Error('Unbekannter Spielstand');
     const s = create(d.seed, d.size);
     const old = d.version === 1;
     const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : ARRAYS;
@@ -2078,6 +2253,7 @@
     create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite,
     hasPolicy, setPolicy, policyCost, goalReached,
     Region, COMPLEXES, TRADE_RANK, MOOD_BASE, hasDeal, setDeal, mayTrade, linkStrength,
+    LAND_STEP, MAX_SIZE, landOffer, buyLand, freeShare,
     upkeepOf, ticketsOf, bonus, unitLook, metricKind, metricValue, peopleNear, transfersNear, sitePreview
   };
 

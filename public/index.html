@@ -99,6 +99,7 @@
       </ol>
       <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
       <p>Straßen und Gleise bis zum Kartenrand führen zu den Nachbarstädten: Unter <b>Handel</b> schließt du Verträge. Gleiche Großbauten direkt nebeneinander werden eine Einheit, etwa ein Hauptbahnhof. Im <b>Stadtbericht</b> sprechen die Einwohner.</p>
+      <p>Wird es eng, kannst du ab der Stufe „Stadt“ unter <b>Land kaufen</b> die Karte erweitern.</p>
       <p>Oben zeigt der <b>Öko-Index</b> CO₂, Ökostrom, Luft, Müll und Wasser. Dort findest du auch Förderprogramme und Umweltziele mit Prämien.</p>
       <p class="keys">
         Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
@@ -183,6 +184,24 @@
       <p id="tradeSummary"></p>
       <div id="tradePartners" class="partners"></div>
       <button id="tradeClose" class="primary">Weiterbauen</button>
+    </div>
+  </div>
+
+  <div id="land" class="modal" hidden>
+    <div class="box panel" role="dialog" aria-labelledby="landTitle">
+      <h2 id="landTitle">Land kaufen</h2>
+      <p id="landNow"></p>
+      <p id="landOffer"></p>
+      <ul class="facts">
+        <li>Deine Stadt bleibt, wie sie ist, in der Mitte.</li>
+        <li>Straßen und Gleise, die zum Kartenrand führen, werden bis zum neuen Rand verlängert. So bleiben die Nachbarstädte angeschlossen.</li>
+        <li>Das neue Land ist vor allem Wiese mit etwas Wald. Fluss und Seen am Rand laufen weiter.</li>
+      </ul>
+      <p id="landNote" class="warning"></p>
+      <div class="buttons">
+        <button id="landBuy" class="primary" type="button"></button>
+        <button id="landClose" type="button">Zurück</button>
+      </div>
     </div>
   </div>
 

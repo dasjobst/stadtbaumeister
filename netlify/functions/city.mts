@@ -20,7 +20,7 @@ type City = { rev: number; savedAt: string; writeId: string; save: string; earli
 
 const HISTORY = 200
 
-const MAX_SAVE = 120_000
+const MAX_SAVE = 200_000
 const CODE_RE = /^[A-HJ-NP-Z2-9]{24}$/
 const WRITE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
 // Felder je Format-Version des Spielstands
@@ -29,6 +29,7 @@ const TILE_ARRAYS: Record<number, string[]> = {
   2: ["terrain", "type", "level", "burning", "variant", "part", "style", "work"],
   3: ["terrain", "type", "level", "burning", "variant", "part", "style", "work", "tube"],
   4: ["terrain", "type", "level", "burning", "variant", "part", "style", "work", "tube"],
+  5: ["terrain", "type", "level", "burning", "variant", "part", "style", "work", "tube"],
 }
 
 const json = (body: unknown, status = 200) =>

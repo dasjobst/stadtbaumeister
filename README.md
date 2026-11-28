@@ -27,6 +27,13 @@ Zonen wachsen über 5 Stufen mit je 4 Bauarten. Je nach Stufe brauchen sie Boden
 Freizeitangebot; mit **Ansehen** zeigt eine Checkliste, was fehlt. Im Menü schaltet **Freies Bauen**
 alles sofort frei.
 
+## Land kaufen
+
+Die Karte beginnt mit 56 × 56 Feldern. Unter **Land kaufen** kommt zweimal rundum ein Streifen von
+6 Feldern dazu: ab der Stufe **Stadt** für 30.000 € (68 × 68), ab **Großstadt** für 70.000 € (80 × 80).
+Die Stadt bleibt in der Mitte. Straßen und Gleise, die zum Rand führen, werden verlängert, damit die
+Nachbarstädte angeschlossen bleiben; Fluss und Seen am Rand laufen weiter. Der Kauf ist endgültig.
+
 ## U-Bahn
 
 Stationen stehen an einer Straße und bringen ihr Tunnelstück mit. Tunnel (60 €, unter Wasser
@@ -137,6 +144,8 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 npm install
 npm test
 ```
+
+Vergrößerte Karten werden als Format 5 gespeichert, alle anderen weiterhin als Format 4.
 
 Getestet werden die Spielregeln (auch das Laden alter Spielstände), Statistiken und Stimmen sowie zwei
 Geräte gegen die echte Server-Funktion (Node 24). Die Typ-Nummern in `sim.js` und die Reihenfolge der

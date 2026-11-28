@@ -291,21 +291,30 @@
     // Alle Schatten liegen in einem eigenen Bild. Es wird nur neu gezeichnet, wenn sich
     // an der Stadt etwas ändert. Deckend gemalt, dunkeln Überlappungen nicht doppelt ab.
     const SHADE_SCALE = 0.6;
-    const SHADE_LEFT = Sim.SIZE * HW + 60;
     const SHADE_TOP = 60;
+    let shadeLeft = 0;
     const shade = document.createElement('canvas');
-    shade.width = Math.ceil((SHADE_LEFT * 2 + 40) * SHADE_SCALE);
-    shade.height = Math.ceil((Sim.SIZE * HH * 2 + SHADE_TOP * 2) * SHADE_SCALE);
     let shadeKey = null;
 
+    // Wächst die Karte, braucht das Schattenbild mehr Platz
+    function fitShade(n) {
+      const left = n * HW + 60;
+      if (left === shadeLeft) return;
+      shadeLeft = left;
+      shade.width = Math.ceil((left * 2 + 40) * SHADE_SCALE);
+      shade.height = Math.ceil((n * HH * 2 + SHADE_TOP * 2) * SHADE_SCALE);
+      shadeKey = null;
+    }
+
     function updateShadows(s) {
+      fitShade(s.size);
       let hash = (s.seed | 0) ^ (s.policies << 20);
       for (let i = 0; i < s.type.length; i++) {
         // Ändert sich eine Großanlage, ändern sich auch die Umrisse ihrer Gebäude
-      const unit = s.tier[i] ? s.tier[i] * 2 + (s.groups.get(s.unit[i]).lead === s.unit[i] ? 1 : 0) +
-        s.groups.get(s.unit[i]).members.length * 8 : 0;
-      const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0) + (leafyRoad(s, i) ? 2 : 0) +
-        unit * 16384;
+        const unit = s.tier[i] ? s.tier[i] * 2 + (s.groups.get(s.unit[i]).lead === s.unit[i] ? 1 : 0) +
+          s.groups.get(s.unit[i]).members.length * 8 : 0;
+        const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0) + (leafyRoad(s, i) ? 2 : 0) +
+          unit * 16384;
         hash = (Math.imul(hash, 31) + state + s.style[i] * 65536) | 0;
       }
       if (hash === shadeKey) return;
@@ -325,7 +334,7 @@
       const c = shade.getContext('2d');
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, shade.width, shade.height);
-      c.setTransform(SHADE_SCALE, 0, 0, SHADE_SCALE, SHADE_LEFT * SHADE_SCALE, SHADE_TOP * SHADE_SCALE);
+      c.setTransform(SHADE_SCALE, 0, 0, SHADE_SCALE, shadeLeft * SHADE_SCALE, SHADE_TOP * SHADE_SCALE);
       c.fillStyle = '#0e1a2a';
       c.fill(all, 'nonzero');
     }
@@ -334,7 +343,7 @@
       if (strength <= 0) return;
       updateShadows(s);
       ctx.globalAlpha = strength;
-      ctx.drawImage(shade, -SHADE_LEFT, -SHADE_TOP, shade.width / SHADE_SCALE, shade.height / SHADE_SCALE);
+      ctx.drawImage(shade, -shadeLeft, -SHADE_TOP, shade.width / SHADE_SCALE, shade.height / SHADE_SCALE);
       ctx.globalAlpha = 1;
     }
 
@@ -1200,9 +1209,9 @@
       m.strokeRect((cam.x + n * HW) * k - w / 2, cam.y * k - h / 2, w, h);
     }
 
-    function minimapToWorld(mini, px, py) {
-      const k = mini.width / (2 * Sim.SIZE) / HW;
-      return [px / k - Sim.SIZE * HW, py / k];
+    function minimapToWorld(mini, px, py, size) {
+      const k = mini.width / (2 * size) / HW;
+      return [px / k - size * HW, py / k];
     }
 
     const memory = () => ({ sprites: sprites.size, pages: pages.length, used: shelf.page + 1, scale: spriteScale });

@@ -92,7 +92,7 @@
   const vehicles = Vehicles.create();
 
   const euro = (v) => `${Math.round(v).toLocaleString('de-DE')} €`;
-  const inMap = (x, y) => x >= 0 && y >= 0 && x < Sim.SIZE && y < Sim.SIZE;
+  const inMap = (x, y) => x >= 0 && y >= 0 && x < state.size && y < state.size;
 
   /* ---------- Speichern und Laden ---------- */
   // Manche Browser sperren localStorage; dann läuft das Spiel ohne Speichern weiter
@@ -142,7 +142,7 @@
 
   // Kamera auf die Mitte; die Karte ist dort fast immer bebaubar
   function centerOnLand() {
-    renderer.centerOn(Sim.SIZE / 2, Sim.SIZE / 2);
+    renderer.centerOn(state.size / 2, state.size / 2);
   }
 
   /* ---------- Anzeige ---------- */
@@ -249,7 +249,7 @@
   }
 
   function showInfo(x, y) {
-    let i = y * Sim.SIZE + x;
+    let i = y * state.size + x;
     if (Sim.sizeOf(state.type[i]) > 1) i = Sim.anchorOf(state, i);
     const type = state.type[i], level = state.level[i];
     const terrain = ['Wiese', 'Wasser', 'Wald'][state.terrain[i]];
@@ -388,7 +388,8 @@
     for (const t of TOOLS) if (!t.button) toolButton(t);
     for (const [id, name, icon, open] of [
       ['tradeButton', 'Handel', '⇄', () => showTrade()],
-      ['cityButton', 'Stadtbericht', '☰', () => showCity()]
+      ['cityButton', 'Stadtbericht', '☰', () => showCity()],
+      ['landButton', 'Land kaufen', '⊞', () => showLand()]
     ]) {
       const button = makeButton('panelButton', [['span', icon, 'icon'], ['span', name, 'name']]);
       button.id = id;
@@ -454,7 +455,7 @@
   function shapeTiles(from, to) {
     if (!to) return [];
     if (!from || !tool.shape) return inMap(to[0], to[1]) ? [to] : [];
-    const clampTile = (v) => Math.max(0, Math.min(Sim.SIZE - 1, v));
+    const clampTile = (v) => Math.max(0, Math.min(state.size - 1, v));
     const [x0, y0] = from.map(clampTile);
     const [x1, y1] = to.map(clampTile);
     const tiles = [];
@@ -731,9 +732,9 @@
   // Karte dorthin, wo die Verbindung die Stadt verlässt
   function showSide(side) {
     const link = state.links.sides[side];
-    const mid = Sim.SIZE >> 1, last = Sim.SIZE - 1;
+    const mid = state.size >> 1, last = state.size - 1;
     const at = link.rail >= 0 ? link.rail : link.road;
-    const [x, y] = at >= 0 ? [at % Sim.SIZE, (at / Sim.SIZE) | 0]
+    const [x, y] = at >= 0 ? [at % state.size, (at / state.size) | 0]
       : { north: [mid, 1], east: [last - 1, mid], south: [mid, last - 1], west: [1, mid] }[side];
     renderer.centerOn(x, y);
     clampCamera();
@@ -795,6 +796,57 @@
     $('trade').hidden = false;
   }
   $('tradeClose').addEventListener('click', () => { $('trade').hidden = true; });
+
+  /* ---------- Land kaufen ---------- */
+  function renderLand() {
+    const offer = Sim.landOffer(state);
+    const buy = $('landBuy');
+    delete buy.dataset.armed;
+    $('landNow').textContent = `Deine Karte ist ${state.size} × ${state.size} Felder groß.`;
+    $('landOffer').hidden = !offer;
+    buy.hidden = !offer;
+    if (!offer) {
+      $('landNote').textContent = 'Mehr Land gibt es nicht: Die Karte ist voll ausgebaut.';
+      return;
+    }
+    $('landOffer').textContent = `Nächster Schritt: rundum ein Streifen von ${Sim.LAND_STEP} Feldern. ` +
+      `Die Karte wird ${offer.size} × ${offer.size} Felder groß, das sind ` +
+      `${offer.tiles.toLocaleString('de-DE')} Felder mehr.`;
+    buy.textContent = `Für ${euro(offer.cost)} kaufen`;
+    buy.disabled = !offer.unlocked || !offer.affordable;
+    $('landNote').textContent = !offer.unlocked ? `🔒 Gibt es ab der Stufe „${Sim.RANK_NAMES[offer.rank - 1]}“.`
+      : !offer.affordable ? `Dafür fehlen noch ${euro(offer.cost - state.money)}.` : '';
+  }
+
+  function showLand() {
+    keys.clear();
+    drag = null;
+    renderLand();
+    $('land').hidden = false;
+  }
+  $('landClose').addEventListener('click', () => { $('land').hidden = true; });
+  $('landBuy').addEventListener('click', () => {
+    const buy = $('landBuy');
+    // Zweiter Klick nötig: Der Kauf lässt sich nicht zurücknehmen
+    if (!buy.dataset.armed) {
+      buy.dataset.armed = 'yes';
+      buy.textContent = 'Wirklich kaufen? Das gilt für immer';
+      return;
+    }
+    const result = Sim.buyLand(state);
+    if (!result.ok) { renderLand(); return; }
+    vehicles.reset();
+    selected = null;
+    marker = null;
+    $('info').hidden = true;
+    shiftCamera(result.offset);
+    cam.zoom = Math.min(cam.zoom, 0.55); // so sieht man das neue Land
+    save();
+    playerChanged();
+    updateHud();
+    $('land').hidden = true;
+    toast(`Neues Bauland! Die Karte ist jetzt ${state.size} × ${state.size} Felder groß.`, 'good');
+  });
 
   /* ---------- Stadtbericht ---------- */
   let cityTab = 'voices';
@@ -862,7 +914,7 @@
       element(head, 'span', `${group.metric.label}: ${group.summary} · Unterhalt ${euro(group.upkeep)}`);
       const list = element(box, 'div', undefined, 'items');
       group.items.forEach((item, k) => {
-        const x = item.a % Sim.SIZE, y = (item.a / Sim.SIZE) | 0;
+        const x = item.a % state.size, y = (item.a / state.size) | 0;
         const button = element(list, 'button', `${item.unit || `Nr. ${k + 1}`} · ${item.text}`);
         button.type = 'button';
         button.addEventListener('click', () => visit(x, y));
@@ -964,10 +1016,17 @@
     clampCamera();
   }
 
+  // Nach einem Landkauf liegt jedes Feld um `offset` weiter in beide Richtungen
+  function shiftCamera(offset) {
+    if (!offset) return;
+    cam.y += offset * 32;
+    clampCamera();
+  }
+
   function clampCamera() {
-    const half = Sim.SIZE * 32;
+    const half = state.size * 32;
     cam.x = Math.max(-half, Math.min(half, cam.x));
-    cam.y = Math.max(0, Math.min(Sim.SIZE * 32, cam.y));
+    cam.y = Math.max(0, Math.min(half, cam.y));
   }
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -1042,7 +1101,7 @@
     const [x, y] = renderer.minimapToWorld(
       minimap,
       (e.clientX - rect.left) * (minimap.width / rect.width),
-      (e.clientY - rect.top) * (minimap.height / rect.height));
+      (e.clientY - rect.top) * (minimap.height / rect.height), state.size);
     cam.x = x;
     cam.y = y;
     clampCamera();
@@ -1056,7 +1115,7 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
-  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco', 'trade', 'city'].some((id) => !$(id).hidden);
+  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco', 'trade', 'city', 'land'].some((id) => !$(id).hidden);
 
   function setOverlay(value) {
     view.overlay = value;
@@ -1155,7 +1214,10 @@
     fetch: (url, init) => window.fetch(url, init),
     getSave: save,
     applySave(text) {
+      const size = state.size;
       state = Sim.deserialize(text);
+      // Wurde auf dem anderen Gerät Land gekauft, bleibt der Blick auf derselben Stelle
+      shiftCamera((state.size - size) / 2);
       resetView();
       save();
       updateHud();

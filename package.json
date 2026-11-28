@@ -1,6 +1,6 @@
 {
   "name": "stadtbaumeister",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "commonjs",
   "description": "Städtebau-Spiel im Browser, geräteübergreifend weiterspielbar.",

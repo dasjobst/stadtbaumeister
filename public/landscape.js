@@ -26,6 +26,9 @@
   const FOAM = [190, 214, 206];
   const MURK = [112, 101, 62]; // so sieht Wasser mit ungeklärtem Abwasser aus
 
+  // So weit ist die erste Karte nach Landkäufen vom Rand weggerückt
+  const originOf = (s) => (s.size - root.Sim.SIZE) / 2;
+
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -119,6 +122,7 @@
       const image = context.createImageData(width, height);
       const data = image.data;
       const shift = (s.seed % 997) * 0.37;
+      const origin = originOf(s);
       const color = [0, 0, 0];
       const blend = (target, amount) => {
         color[0] += (target[0] - color[0]) * amount;
@@ -129,36 +133,36 @@
       // Die großflächigen Farbwechsel ändern sich so langsam, dass jeder vierte Punkt reicht
       let broad = 0, dry = 0, broadAt = -1;
       for (let py = top; py < bottom; py++) {
-        const ty = (py + 0.5) / RES;
+        const ty = (py + 0.5) / RES, wy = ty - origin;
         broadAt = -1;
         for (let px = left; px < right; px++) {
-          const tx = (px + 0.5) / RES;
-          const ripple = noise(tx * 2.1 + shift, ty * 2.1) - 0.5;
+          const tx = (px + 0.5) / RES, wx = tx - origin;
+          const ripple = noise(wx * 2.1 + shift, wy * 2.1) - 0.5;
           const rough1 = sample(water, n, tx, ty) + ripple * 0.34;
           // Die feine Zackung braucht es nur in Ufernähe
-          const wet = rough1 > 0.28 && rough1 < 0.62 ? rough1 + (noise(tx * 6.3, ty * 6.3 + shift) - 0.5) * 0.1 : rough1;
+          const wet = rough1 > 0.28 && rough1 < 0.62 ? rough1 + (noise(wx * 6.3, wy * 6.3 + shift) - 0.5) * 0.1 : rough1;
 
           if (wet > 0.5) {
             const depth = sample(wide, n, tx, ty);
             color[0] = SHALLOW[0]; color[1] = SHALLOW[1]; color[2] = SHALLOW[2];
             blend(WATER, smooth(0.5, 0.82, wet));
             blend(DEEP, smooth(0.45, 0.92, depth));
-            blend(CURRENT, smooth(0.62, 0.9, noise(tx * 1.3 + 40, ty * 3.4)) * 0.35);
+            blend(CURRENT, smooth(0.62, 0.9, noise(wx * 1.3 + 40, wy * 3.4)) * 0.35);
             if (wet < 0.545) blend(FOAM, 0.55);             // Uferschaum
-            if (dirt) blend(MURK, dirt * (0.55 + noise(tx * 0.9, ty * 0.9 + shift) * 0.35));
+            if (dirt) blend(MURK, dirt * (0.55 + noise(wx * 0.9, wy * 0.9 + shift) * 0.35));
           } else {
             if (broadAt !== px >> 2) {
               broadAt = px >> 2;
-              broad = noise(tx * 0.19 + shift, ty * 0.19);
-              dry = noise(tx * 0.37 + 71, ty * 0.37 + shift);
+              broad = noise(wx * 0.19 + shift, wy * 0.19);
+              dry = noise(wx * 0.37 + 71, wy * 0.37 + shift);
             }
-            const medium = noise(tx * 0.75, ty * 0.75 + shift);
+            const medium = noise(wx * 0.75, wy * 0.75 + shift);
             const tone = broad * 0.65 + medium * 0.35;
             color[0] = GRASS[0]; color[1] = GRASS[1]; color[2] = GRASS[2];
             blend(GRASS_DARK, smooth(0.52, 0.28, tone));
             blend(GRASS_LIGHT, smooth(0.5, 0.74, tone));
             blend(DRY, smooth(0.66, 0.88, dry) * 0.75);
-            const tuft = noise(tx * 5.2, ty * 5.2);
+            const tuft = noise(wx * 5.2, wy * 5.2);
             const light = 0.93 + tuft * 0.14;
             color[0] *= light; color[1] *= light; color[2] *= light;
             const wooded = sample(woods, n, tx, ty) + ripple * 0.45;
@@ -183,7 +187,7 @@
 
     // Blumen, Grasbüschel und Steine; sie liegen flach auf dem Boden
     function decorate(s, left, top, width, height) {
-      const n = s.size, unit = RES * DETAIL;
+      const n = s.size, unit = RES * DETAIL, origin = originOf(s);
       const context = canvas.getContext('2d');
       context.save();
       context.beginPath();
@@ -195,7 +199,7 @@
         for (let x = first(left); x <= last(left + width); x++) {
           if (s.terrain[y * n + x] !== TERRAIN.GRASS || sample(water, n, x + 0.5, y + 0.5) > 0.12) continue;
           // Fester Zufall je Feld, damit sich beim Nachzeichnen nichts verschiebt
-          let a = (Math.imul(y * n + x + 1, 2654435761) ^ s.seed) >>> 0;
+          let a = (Math.imul((y - origin) * root.Sim.SIZE + (x - origin) + 1, 2654435761) ^ s.seed) >>> 0;
           const next = () => {
             a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
             return a / 4294967296;
@@ -252,8 +256,10 @@
       const n = s.size;
       const recolor = murk !== dirt;
       dirt = murk;
-      if (s !== city || !known || recolor) {
-        const sameLand = !recolor && known && s.terrain.every((v, i) => v === known[i]) && city && city.seed === s.seed;
+      const grown = known && known.length !== s.terrain.length;
+      if (s !== city || !known || recolor || grown) {
+        const sameLand = !recolor && !grown && known && s.terrain.every((v, i) => v === known[i]) && city &&
+          city.seed === s.seed;
         city = s;
         if (!sameLand) {
           base.width = base.height = n * RES;

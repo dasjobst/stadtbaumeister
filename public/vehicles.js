@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const { T } = root.Sim;
-  const N = root.Sim.SIZE;
+  let N = root.Sim.SIZE; // Kantenlänge der Karte; sie wächst, wenn Land dazugekauft wird
 
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const CAR_COLORS = ['#e8483b', '#f4f4f2', '#2f6fd6', '#f2c318', '#33363d', '#3fae6a'];
@@ -320,6 +320,10 @@
 
     // Liefert, was in diesem Bild zu sehen ist
     function update(s, dt, moving) {
+      if (s.size !== N) {
+        reset();
+        N = s.size;
+      }
       frame.cars.clear();
       frame.walkers.clear();
       frame.metro.length = 0;

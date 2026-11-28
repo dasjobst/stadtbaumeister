@@ -146,6 +146,13 @@ button.statButton b { text-decoration: underline dotted rgba(255, 255, 255, .45)
 .objects .items { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 10px 10px; }
 .objects .items button { font-size: 12px; }
 #cityBody { margin-bottom: 12px; }
+#land .facts { margin: 0 0 6px 18px; font-size: 13px; color: #c8d4de; }
+#land .facts li { margin: 4px 0; }
+#land .warning { color: #ffd166; font-size: 13px; }
+#land .warning:empty { display: none; }
+#land .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#land .buttons button { padding: 8px 16px; }
+button:disabled { opacity: .5; cursor: default; }
 
 #info .unit { font-size: 12px; margin: 4px 0; padding: 5px 7px; border-radius: 6px; background: rgba(224, 168, 46, .2); }
 #info .next { font-size: 12px; margin: 4px 0; color: #9fb0c0; }
@@ -375,8 +382,9 @@ input[type="text"] {
     overflow-x: auto;
   }
   #tools button { flex: none; }
-  /* Auf dem Handy stehen Handel und Stadtbericht vorne in der Leiste */
+  /* Auf dem Handy stehen Handel und Stadtbericht vorne in der Leiste, Land kaufen hinten */
   #tools .panelButton { order: -1; margin-top: 0; }
+  #tools #landButton { order: 1; }
   #tools kbd, #tools .arrow { display: none; }
   #flyout {
     top: auto;

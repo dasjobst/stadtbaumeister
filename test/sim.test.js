@@ -786,8 +786,10 @@ test('Die Zufriedenheit setzt sich genau aus den genannten Gründen zusammen', (
 });
 
 test('Auch mit vollem Gebäudeverlauf passt der Spielstand in den Online-Speicher', () => {
-  // Schlimmster Fall: sehr bunte Karte und 400 Gebäude mit je 24 großen Werten
+  // Schlimmster Fall: größte und sehr bunte Karte, 400 Gebäude mit je 24 großen Werten
   const s = meadow();
+  while (Sim.landOffer(s)) assert.ok(Sim.buyLand(s).ok);
+  assert.strictEqual(s.size, Sim.MAX_SIZE);
   for (let i = 0; i < s.type.length; i++) {
     s.type[i] = i % 2 ? T.WIND : T.RES;
     s.level[i] = i % 2 ? 0 : 1 + (i % 5);
@@ -835,6 +837,144 @@ test('In einer Großanlage steht das Haupthaus in der Mitte, die Flügel kennen 
   put(s, 20, 20, Sim.BULLDOZE);
   put(s, 24, 20, Sim.BULLDOZE);
   assert.deepStrictEqual(Sim.unitLook(s, at(22, 20)), none);
+});
+
+/* ---------- Land dazukaufen ---------- */
+const SAVED = ['terrain', 'type', 'level', 'burning', 'variant', 'part', 'style', 'work', 'tube'];
+// Das Feld i der alten Karte liegt nach dem Kauf um LAND_STEP versetzt
+const moved = (i, old) => {
+  const m = Sim.LAND_STEP;
+  return (((i / old) | 0) + m) * (old + 2 * m) + (i % old) + m;
+};
+const fixture = (version) => Sim.deserialize(fs.readFileSync(path.join(__dirname, 'fixtures', `stadt-v${version}.json`), 'utf8'));
+
+test('Gekauftes Land: Die Karte wächst, die Stadt bleibt Feld für Feld erhalten', () => {
+  const s = fixture(3);
+  s.sandbox = true;
+  s.money = 1e6;
+  Sim.tick(s);
+  const before = Object.fromEntries(SAVED.map((k) => [k, s[k].slice()]));
+  const old = { pop: s.stats.pop, happy: s.stats.happiness, power: s.stats.powerDemand, log: [...s.log], money: s.money };
+  const result = Sim.buyLand(s);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(s.size, 68);
+  assert.strictEqual(s.type.length, 68 * 68);
+  assert.strictEqual(old.money - s.money, 30000);
+  for (const key of SAVED) {
+    for (let i = 0; i < 56 * 56; i++) assert.strictEqual(s[key][moved(i, 56)], before[key][i], `${key} ${i}`);
+  }
+  assert.strictEqual(s.stats.pop, old.pop);
+  assert.strictEqual(s.stats.powerDemand, old.power);
+  assert.ok(Math.abs(s.stats.happiness - old.happy) <= 3, `${old.happy} -> ${s.stats.happiness}`);
+  assert.deepStrictEqual([...s.log], old.log.map(([a, entry]) => [moved(a, 56), entry]));
+  for (let k = 0; k < 12; k++) Sim.tick(s);
+  assert.ok(s.stats.pop >= old.pop * 0.97);
+});
+
+test('Land gibt es zweimal, ab Stadt bzw. Großstadt, und nur gegen Geld', () => {
+  const s = Sim.create(5);
+  s.money = 1e6;
+  assert.match(Sim.buyLand(s).reason, /„Stadt“/);
+  s.milestone = 3;
+  s.money = 100;
+  assert.match(Sim.buyLand(s).reason, /Geld/);
+  assert.strictEqual(s.size, 56);
+  s.money = 1e6;
+  assert.strictEqual(Sim.buyLand(s).ok, true);
+  assert.match(Sim.buyLand(s).reason, /Großstadt/);
+  s.milestone = 4;
+  assert.strictEqual(Sim.buyLand(s).ok, true);
+  assert.strictEqual(s.size, 80);
+  assert.strictEqual(Sim.landOffer(s), null);
+  assert.match(Sim.buyLand(s).reason, /nicht/);
+});
+
+test('Straßen und Gleise zu den Nachbarstädten bleiben beim Landkauf angeschlossen', () => {
+  const s = tradeTown(T.IND);
+  const bySide = {};
+  for (const partner of ['metro', 'coast']) bySide[partner] = roadTo(s, partner);
+  railTo(s, 'metro');
+  put(s, 20, 31, T.STATION);
+  s.work.fill(0);
+  Sim.recompute(s);
+  Sim.setDeal(s, 'goodsMetro', true);
+  const before = s.partners.map((p) => Sim.linkStrength(s, p.id));
+  assert.ok(before.filter((v) => v > 0).length >= 2, `Anschlüsse vorher: ${before}`);
+  const goods = s.stats.deals.goodsMetro.units;
+  while (Sim.landOffer(s)) {
+    assert.ok(Sim.buyLand(s).ok);
+    assert.deepStrictEqual(s.partners.map((p) => Sim.linkStrength(s, p.id)), before, `bei Größe ${s.size}`);
+    assert.strictEqual(s.stats.deals.goodsMetro.units, goods);
+  }
+});
+
+test('Eine Straße entlang des Randes wird nur an einer Stelle verlängert, eine Querstraße genau einmal', () => {
+  const s = meadow();
+  for (let y = 0; y < N; y++) { s.terrain[at(0, y)] = 0; put(s, 0, y, T.ROAD); }
+  for (let x = 20; x < N; x++) { s.terrain[at(x, 30)] = 0; put(s, x, 30, T.AVENUE); }
+  Sim.buyLand(s);
+  const m = Sim.LAND_STEP, n = s.size;
+  const column = (x) => Array.from({ length: n }, (_, y) => s.type[y * n + x]).filter((t) => Sim.isRoad(t)).length;
+  const row = (y) => Array.from({ length: m }, (_, k) => s.type[y * n + n - 1 - k]).filter((t) => t === T.AVENUE).length;
+  assert.strictEqual(column(m - 1), 1, 'eine Fortsetzung nach Westen');
+  assert.strictEqual(column(0), 1, 'bis zum neuen Rand');
+  assert.strictEqual(row(30 + m), m, 'die Allee läuft nach Osten weiter');
+  assert.strictEqual(column(n - 1), 1);
+});
+
+test('Fluss und Seen am Rand laufen im neuen Land weiter, Häfen behalten den Seeweg', () => {
+  for (const seed of [1, 2, 5, 23, 42, 77, 123, 555, 2024, 12345]) {
+    const s = Sim.create(seed);
+    s.sandbox = true;
+    s.money = 1e6;
+    const reachesEdge = (start) => {
+      const seen = new Set([start]), queue = [start], n = s.size;
+      for (let h = 0; h < queue.length; h++) {
+        const i = queue[h], x = i % n, y = (i / n) | 0;
+        if (x === 0 || y === 0 || x === n - 1 || y === n - 1) return true;
+        for (const j of [x > 0 ? i - 1 : i, x < n - 1 ? i + 1 : i, y > 0 ? i - n : i, y < n - 1 ? i + n : i]) {
+          if (!seen.has(j) && s.terrain[j] === 1) { seen.add(j); queue.push(j); }
+        }
+      }
+      return false;
+    };
+    const open = [];
+    for (let i = 0; i < 56 * 56; i++) if (s.terrain[i] === 1 && reachesEdge(i)) open.push(i);
+    assert.ok(open.length > 100, 'ein Fluss');
+    Sim.buyLand(s);
+    for (const i of open) assert.ok(reachesEdge(moved(i, 56)), `Karte ${seed}, Feld ${i}`);
+    // Das neue Land ist zum Bauen da
+    let ring = 0, water = 0, woods = 0;
+    for (let y = 0; y < s.size; y++) {
+      for (let x = 0; x < s.size; x++) {
+        if (x >= 6 && x < 62 && y >= 6 && y < 62) continue;
+        ring++;
+        if (s.terrain[y * s.size + x] === 1) water++;
+        else if (s.terrain[y * s.size + x] === 2) woods++;
+      }
+    }
+    assert.ok(water / ring < 0.3, `Karte ${seed}: ${Math.round((water / ring) * 100)} % Wasser`);
+    assert.ok(woods / ring < 0.2, `Karte ${seed}: ${Math.round((woods / ring) * 100)} % Wald`);
+  }
+});
+
+test('Vergrößerte Karten werden im neuen Format gespeichert, alle anderen wie bisher', () => {
+  const s = fixture(3);
+  s.sandbox = true;
+  s.money = 1e6;
+  assert.strictEqual(JSON.parse(Sim.serialize(s)).version, 4);
+  Sim.buyLand(s);
+  const text = Sim.serialize(s);
+  assert.strictEqual(JSON.parse(text).version, 5);
+  const copy = Sim.deserialize(text);
+  assert.strictEqual(copy.size, 68);
+  assert.strictEqual(Sim.serialize(copy), text);
+  for (let k = 0; k < 24; k++) { Sim.tick(s); Sim.tick(copy); }
+  assert.strictEqual(Sim.serialize(copy), Sim.serialize(s));
+  for (const change of [{ size: 56 }, { size: 70 }, { size: 92 }, { version: 4 }, { size: 4096 }]) {
+    assert.throws(() => Sim.deserialize(JSON.stringify({ ...JSON.parse(text), ...change })), /Unbekannt|beschädigt/,
+      JSON.stringify(change));
+  }
 });
 
 if (failed) process.exitCode = 1;

@@ -230,7 +230,7 @@ async function main() {
     for (const body of ['nix', '{}', JSON.stringify({ baseRev: 0, writeId: 'cccccccccccc', save: '<script>' })]) {
       assert.strictEqual((await call('/api/city', { method: 'PUT', headers: good, body })).status, 400);
     }
-    const huge = 'x'.repeat(300000);
+    const huge = 'x'.repeat(400000);
     assert.strictEqual((await call('/api/city', { method: 'PUT', headers: good, body: huge })).status, 413);
   });
 
