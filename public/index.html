@@ -32,6 +32,9 @@
       <span class="label">Steuer <b id="taxValue">9 %</b></span>
       <input id="tax" type="range" min="0" max="20" step="1" value="9">
     </label>
+    <button id="ecoButton" class="ecoButton" type="button" title="Umweltbilanz, Programme und Ziele">
+      <b id="ecoGrade">–</b><span><span class="label">Öko-Index</span><small id="ecoScore"></small></span>
+    </button>
     <div class="speeds" role="group" aria-label="Spieltempo">
       <button data-speed="0" title="Pause (Leertaste)">❚❚</button>
       <button data-speed="1" title="Normal">▶</button>
@@ -51,7 +54,9 @@
     <select id="overlay">
       <option value="none">Normal</option>
       <option value="power">Strom</option>
+      <option value="tunnel">Untergrund (U-Bahn)</option>
       <option value="traffic">Verkehr</option>
+      <option value="transit">Nahverkehr</option>
       <option value="leisure">Freizeit</option>
       <option value="pollution">Verschmutzung</option>
       <option value="value">Bodenwert</option>
@@ -60,6 +65,13 @@
       <option value="fire">Feuerwehr-Reichweite</option>
       <option value="school">Schul-Reichweite</option>
       <option value="hospital">Krankenhaus-Reichweite</option>
+    </select>
+    <label for="light">Tageszeit</label>
+    <select id="light" class="lightSelect">
+      <option value="auto">Wechselnd</option>
+      <option value="day">Tag</option>
+      <option value="evening">Abendlicht</option>
+      <option value="night">Nacht</option>
     </select>
   </aside>
 
@@ -74,7 +86,7 @@
   <div id="dialog" hidden>
     <div class="box panel">
       <h1>Stadtbaumeister</h1>
-      <p>Baue aus einer leeren Landschaft eine Metropole.</p>
+      <p>Baue aus einer leeren Landschaft eine Metropole – und die <b>sauberste</b> weit und breit.</p>
       <ol>
         <li><b>Straße</b> ziehen.</li>
         <li><b>Kraftwerk</b> an die Straße setzen. Strom fließt über Straßen, Zonen und Gebäude und überbrückt ein freies Feld.</li>
@@ -82,13 +94,22 @@
         <li>Zeit laufen lassen. Die Balken oben zeigen, was gerade gefragt ist.</li>
         <li>Mit den Einwohnern steigt die <b>Stadtstufe</b>. Sie schaltet neue Gebäude frei.</li>
       </ol>
-      <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Alleen und Bahnhöfe.</p>
+      <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
+      <p>Oben zeigt der <b>Öko-Index</b> CO₂, Ökostrom, Luft, Müll und Wasser. Dort findest du auch Förderprogramme und Umweltziele mit Prämien.</p>
       <p class="keys">
         Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
-        Zoom: Mausrad · Pause: Leertaste · Werkzeug ablegen: Esc
+        Zoom: Mausrad · Pause: Leertaste · Untergrund: U · Werkzeug ablegen: Esc
       </p>
       <label class="check"><input type="checkbox" id="disasters" checked> Brände können ausbrechen</label>
       <label class="check"><input type="checkbox" id="sandbox"> Freies Bauen: alle Gebäude sofort freischalten</label>
+      <label class="check">Tageszeit
+        <select class="lightSelect">
+          <option value="auto">Wechselnd</option>
+          <option value="day">Tag</option>
+          <option value="evening">Abendlicht</option>
+          <option value="night">Nacht</option>
+        </select>
+      </label>
       <div class="buttons">
         <button id="continueButton" class="primary">Weiterspielen</button>
         <button id="newButton">Neue Stadt</button>
@@ -122,6 +143,33 @@
           <p id="cloudError" class="warning" role="alert" hidden></p>
         </form>
       </section>
+    </div>
+  </div>
+
+  <div id="eco" class="modal" hidden>
+    <div class="box panel wide" role="dialog" aria-labelledby="ecoSummary">
+      <h2 id="ecoSummary"></h2>
+      <p id="ecoNote"></p>
+      <div class="columns">
+        <section>
+          <h3>So setzt sich der Index zusammen</h3>
+          <div id="ecoParts"></div>
+          <h3>CO₂ je Monat</h3>
+          <div id="ecoCo2"></div>
+          <p id="ecoNet"></p>
+          <h3>Versorgung</h3>
+          <div id="ecoSupply"></div>
+          <p id="ecoSubway" class="fact"></p>
+          <p id="ecoFund" class="fact"></p>
+        </section>
+        <section>
+          <h3>Umweltprogramme</h3>
+          <div id="ecoPrograms"></div>
+          <h3>Umweltziele</h3>
+          <ol id="ecoGoals"></ol>
+        </section>
+      </div>
+      <button id="ecoClose" class="primary">Weiterbauen</button>
     </div>
   </div>
 
@@ -167,6 +215,7 @@
   <script src="art.js"></script>
   <script src="art-zones.js"></script>
   <script src="art-civic.js"></script>
+  <script src="art-eco.js"></script>
   <script src="landscape.js"></script>
   <script src="render.js"></script>
   <script src="vehicles.js"></script>

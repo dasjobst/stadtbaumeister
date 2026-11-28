@@ -9,7 +9,7 @@
   'use strict';
   const { TERRAIN } = root.Sim;
 
-  const RES = 12;     // berechnete Farbpunkte je Kachel
+  const RES = 16;     // berechnete Farbpunkte je Kachel
   const DETAIL = 2;   // so oft wird fürs fertige Bild vergrößert
 
   const GRASS_DARK = [91, 116, 55];
@@ -24,6 +24,7 @@
   const DEEP = [36, 74, 108];
   const CURRENT = [70, 120, 140];
   const FOAM = [190, 214, 206];
+  const MURK = [112, 101, 62]; // so sieht Wasser mit ungeklärtem Abwasser aus
 
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -71,6 +72,7 @@
     let grain = null;
     let known = null;   // Gelände, das im Bild steht
     let city = null;
+    let dirt = 0;       // wie trüb das Wasser gerade ist
     let water = null, wide = null, woods = null;
 
     function fields(s) {
@@ -143,6 +145,7 @@
             blend(DEEP, smooth(0.45, 0.92, depth));
             blend(CURRENT, smooth(0.62, 0.9, noise(tx * 1.3 + 40, ty * 3.4)) * 0.35);
             if (wet < 0.545) blend(FOAM, 0.55);             // Uferschaum
+            if (dirt) blend(MURK, dirt * (0.55 + noise(tx * 0.9, ty * 0.9 + shift) * 0.35));
           } else {
             if (broadAt !== px >> 2) {
               broadAt = px >> 2;
@@ -175,6 +178,64 @@
       }
       context.putImageData(image, left, top);
       enlarge(left, top, width, height);
+      decorate(s, left, top, width, height);
+    }
+
+    // Blumen, Grasbüschel und Steine; sie liegen flach auf dem Boden
+    function decorate(s, left, top, width, height) {
+      const n = s.size, unit = RES * DETAIL;
+      const context = canvas.getContext('2d');
+      context.save();
+      context.beginPath();
+      context.rect(left * DETAIL, top * DETAIL, width * DETAIL, height * DETAIL);
+      context.clip();
+      const first = (v) => Math.max(0, Math.floor(v / RES) - 1);
+      const last = (v) => Math.min(n - 1, Math.ceil(v / RES) + 1);
+      for (let y = first(top); y <= last(top + height); y++) {
+        for (let x = first(left); x <= last(left + width); x++) {
+          if (s.terrain[y * n + x] !== TERRAIN.GRASS || sample(water, n, x + 0.5, y + 0.5) > 0.12) continue;
+          // Fester Zufall je Feld, damit sich beim Nachzeichnen nichts verschiebt
+          let a = (Math.imul(y * n + x + 1, 2654435761) ^ s.seed) >>> 0;
+          const next = () => {
+            a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
+            return a / 4294967296;
+          };
+          const at = () => [(x + 0.1 + next() * 0.8) * unit, (y + 0.1 + next() * 0.8) * unit];
+          context.lineWidth = 1.1;
+          for (let k = 0; k < 4; k++) {
+            const [px, py] = at();
+            context.strokeStyle = next() < 0.5 ? 'rgba(52,78,30,.55)' : 'rgba(168,184,96,.55)';
+            context.beginPath();
+            context.moveTo(px - 2, py - 2);
+            context.lineTo(px, py + 1);
+            context.lineTo(px - 0.5, py - 3.5);
+            context.moveTo(px, py + 1);
+            context.lineTo(px + 2.5, py - 1.5);
+            context.stroke();
+          }
+          const kind = next();
+          if (kind < 0.16) {
+            const color = ['#f3ecd2', '#f0d658', '#d98a9c', '#b9a4e0'][Math.floor(next() * 4)];
+            const [cx, cy] = at();
+            context.fillStyle = color;
+            for (let k = 0; k < 9; k++) context.fillRect(cx + (next() - 0.5) * 13, cy + (next() - 0.5) * 13, 1.7, 1.7);
+          } else if (kind > 0.93) {
+            const [cx, cy] = at();
+            for (let k = 0; k < 3; k++) {
+              const px = cx + (next() - 0.5) * 9, py = cy + (next() - 0.5) * 9, r = 1.4 + next() * 2;
+              context.fillStyle = 'rgba(40,48,30,.4)';
+              context.beginPath();
+              context.ellipse(px + 1, py + 1, r, r * 0.85, 0, 0, Math.PI * 2);
+              context.fill();
+              context.fillStyle = '#a7a596';
+              context.beginPath();
+              context.ellipse(px, py, r, r * 0.85, 0, 0, Math.PI * 2);
+              context.fill();
+            }
+          }
+        }
+      }
+      context.restore();
     }
 
     function enlarge(left, top, width, height) {
@@ -187,10 +248,12 @@
     }
 
     // Beim ersten Mal alles zeichnen, danach nur geänderte Stellen (etwa gerodeten Wald)
-    function update(s) {
+    function update(s, murk) {
       const n = s.size;
-      if (s !== city || !known) {
-        const sameLand = known && s.terrain.every((v, i) => v === known[i]) && city && city.seed === s.seed;
+      const recolor = murk !== dirt;
+      dirt = murk;
+      if (s !== city || !known || recolor) {
+        const sameLand = !recolor && known && s.terrain.every((v, i) => v === known[i]) && city && city.seed === s.seed;
         city = s;
         if (!sameLand) {
           base.width = base.height = n * RES;
@@ -247,8 +310,8 @@
       }
     }
 
-    function draw(ctx, s) {
-      update(s);
+    function draw(ctx, s, murk = 0) {
+      update(s, murk);
       drawCliffs(ctx, s);
       ctx.save();
       const unit = RES * DETAIL;

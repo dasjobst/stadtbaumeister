@@ -46,10 +46,10 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
+  gap: 5px 11px;
   padding: 8px 12px;
 }
-.stat { display: flex; flex-direction: column; min-width: 66px; }
+.stat { display: flex; flex-direction: column; min-width: 56px; }
 .stat .label { font-size: 11px; color: #9fb0c0; }
 .stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .stat small { font-size: 11px; color: #9fb0c0; min-height: 15px; }
@@ -70,6 +70,51 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
 .tax input { width: 96px; accent-color: #e0a82e; }
 .speeds { display: flex; gap: 3px; margin-left: auto; }
 .speeds button { padding: 5px 8px; font-size: 11px; min-width: 34px; }
+
+/* Öko-Index */
+.ecoButton { display: flex; align-items: center; gap: 7px; text-align: left; padding: 3px 9px 3px 5px; }
+.ecoButton b { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #5b6876; font-size: 16px; color: #fff; }
+.ecoButton span > span, .ecoButton small { display: block; font-size: 10px; color: #9fb0c0; line-height: 1.25; }
+.ecoButton small { font-size: 11px; color: #eef2f5; white-space: nowrap; }
+.ecoButton[data-grade="A"] b { background: #1c9a4b; }
+.ecoButton[data-grade="B"] b { background: #5aa832; }
+.ecoButton[data-grade="C"] b { background: #b59f14; }
+.ecoButton[data-grade="D"] b { background: #d07f14; }
+.ecoButton[data-grade="E"] b { background: #d2541c; }
+.ecoButton[data-grade="F"] b { background: #b83225; }
+
+.modal .box.wide { width: min(940px, 100%); }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; margin-bottom: 14px; }
+.columns h3 { font-size: 14px; margin: 12px 0 6px; }
+.columns p { margin: 6px 0 0; font-size: 13px; }
+.columns .fact { color: #b8c6d2; font-size: 12px; }
+.meter { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 62px; gap: 8px; align-items: center; font-size: 12px; margin: 3px 0; }
+.meter b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter .track { display: block; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.meter .track i { display: block; height: 100%; }
+.meter .fine { background: #45c06a; }
+.meter .medium { background: #e0b12e; }
+.meter .poor { background: #e4604c; }
+.program { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; background: rgba(255, 255, 255, .05); cursor: pointer; }
+.program.on { background: rgba(70, 170, 100, .18); }
+.program.locked { opacity: .55; cursor: default; }
+.program input { margin-top: 3px; accent-color: #35b56a; }
+.program b, .program small { display: block; }
+.program b { font-size: 13px; }
+.program small { font-size: 11px; color: #b8c6d2; }
+.program em { font-style: normal; font-size: 11px; white-space: nowrap; color: #ffd166; }
+#ecoGoals { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+#ecoGoals li { padding: 6px 9px; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+#ecoGoals li.reached { background: rgba(70, 170, 100, .2); }
+#ecoGoals b, #ecoGoals span { display: block; }
+#ecoGoals b { font-size: 13px; }
+#ecoGoals span { font-size: 11px; color: #b8c6d2; }
+#dialog .check select { margin-left: 4px; }
+
+/* Auf mittleren Bildschirmen zeigt der Speicherknopf nur die Wolke, damit eine Zeile reicht */
+@media (max-width: 1440px) {
+  #cloudLabel { display: none; }
+}
 
 /* Werkzeuge */
 #tools {
@@ -119,7 +164,7 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
 #toolText:empty { display: none; }
 
 /* Stadtstufe */
-button.level { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: left; min-width: 146px; padding: 3px 9px; }
+button.level { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: left; min-width: 128px; padding: 3px 9px; }
 button.level #rank { font-size: 13px; font-weight: 600; }
 button.level small { font-size: 10px; color: #9fb0c0; }
 .progress { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
@@ -295,6 +340,9 @@ input[type="text"] {
   #flyout kbd { display: none; }
   #toolText { grid-column: 1 / -1; }
   button.level { min-width: 0; }
+  .columns { grid-template-columns: 1fr; }
+  .ecoButton span { display: none; }
+  .ecoButton { padding: 2px; }
   button.level small { display: none; }
   #info { max-height: 52%; }
   #side { display: none; }

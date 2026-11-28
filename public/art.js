@@ -128,6 +128,89 @@
     layers.shadows.push({ ellipse: [x, y, radius * 1.35, radius * 0.6] });
   }
 
+  /* ---------- Verdeckung ---------- */
+  // Alles Massive wird in Malreihenfolge gemerkt, damit Dachaufbauten und Nachtlichter
+  // nur dort erscheinen, wo nichts davorsteht
+  function occlude(u, v, w, d, z0, z1, roof = false) {
+    if (ctx !== layers.solid) return;
+    layers.solids.push({ u0: u - w / 2, u1: u + w / 2, v0: v - d / 2, v1: v + d / 2, z0, z1, roof });
+  }
+
+  // Der Blick fällt schräg ein: +t in u und v entspricht 32 t nach oben
+  function hidden(from, u, v, z) {
+    for (let m = from; m < layers.solids.length; m++) {
+      const s = layers.solids[m];
+      const low = Math.max(0.0005, s.u0 - u, s.v0 - v, (s.z0 - z) / 32);
+      if (low < Math.min(s.u1 - u, s.v1 - v, (s.z1 - z) / 32)) return true;
+    }
+    return false;
+  }
+
+  /* ---------- Nachtlichter ---------- */
+  const NIGHT_WARM = ['#ffd684', '#ffe6ac', '#ffc766', '#fff2cf'];
+  const NIGHT_COOL = ['#d8ecff', '#fff4d6', '#bfe0ff'];
+  const mix = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
+
+  // Ein erleuchtetes Rechteck auf einer Wand; sichtbar nur im Nachtbild
+  function glow(b, side, t0, t1, z0, z1, color) {
+    const t = (t0 + t1) / 2, z = (z0 + z1) / 2;
+    const u = side === 'L' ? b.u - b.w / 2 + b.w * t : b.u + b.w / 2;
+    const v = side === 'L' ? b.v + b.d / 2 : b.v + b.d / 2 - b.d * t;
+    layers.lights.push({
+      points: [onWall(b, side, t0, z0), onWall(b, side, t1, z0), onWall(b, side, t1, z1), onWall(b, side, t0, z1)],
+      u, v, z, from: layers.solids.length, color
+    });
+  }
+
+  /* ---------- Solardächer und Gründächer ---------- */
+  function slopePanels(a, b, r0, r1) {
+    const at = (s, t) => {
+      const low = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+      const high = [r0[0] + (r1[0] - r0[0]) * s, r0[1] + (r1[1] - r0[1]) * s];
+      return [low[0] + (high[0] - low[0]) * t, low[1] + (high[1] - low[1]) * t];
+    };
+    poly([at(0.12, 0.14), at(0.88, 0.14), at(0.88, 0.8), at(0.12, 0.8)], '#233b63', '#c9d6e6', 0.5);
+    for (let s = 0.31; s < 0.85; s += 0.19) line(at(s, 0.14), at(s, 0.8), 'rgba(185,212,240,.7)', 0.4);
+    line(at(0.12, 0.47), at(0.88, 0.47), 'rgba(185,212,240,.7)', 0.4);
+  }
+
+  function decorateRoofs() {
+    const { solar, green } = layers.deco;
+    ctx = layers.solid;
+    layers.solids.forEach((roof, index) => {
+      if (!roof.roof) return;
+      const w = roof.u1 - roof.u0, d = roof.v1 - roof.v0, top = roof.z1;
+      const free = (u0, v0, u1, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1], [(u0 + u1) / 2, (v0 + v1) / 2]]
+        .every(([u, v]) => !hidden(index + 1, u, v, top + 0.2));
+      const inset = 0.022;
+      const columns = Math.max(1, Math.round((w - inset * 2) / 0.085));
+      const rows = Math.max(1, Math.round((d - inset * 2) / 0.085));
+      const cw = (w - inset * 2) / columns, cd = (d - inset * 2) / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < columns; c++) {
+          const u0 = roof.u0 + inset + c * cw, v0 = roof.v0 + inset + r * cd;
+          const u1 = u0 + cw, v1 = v0 + cd;
+          if (!free(u0, v0, u1, v1)) continue;
+          const planted = green && (!solar || c < columns / 2);
+          if (planted) {
+            patch(u0, v0, u1, v1, mix(c + index, r) < 0.5 ? '#5f9043' : '#6d9c4c', top + 0.3);
+            const [x, y] = iso((u0 + u1) / 2, (v0 + v1) / 2, top + 0.6);
+            const k = mix(r * 3 + index, c);
+            if (k < 0.35) dot(x + (k - 0.17) * 6, y - 0.6, 1.1, '#41702f');
+            else if (k > 0.86) dot(x, y - 0.4, 0.7, k > 0.93 ? '#f0dc6a' : '#e7e2f2');
+          } else {
+            // Schräg aufgeständert: hinten etwas höher
+            poly([iso(u0 + 0.008, v0 + cd * 0.2, top + 2.1), iso(u1 - 0.008, v0 + cd * 0.2, top + 2.1),
+              iso(u1 - 0.008, v1 - cd * 0.18, top + 0.5), iso(u0 + 0.008, v1 - cd * 0.18, top + 0.5)],
+            '#22395f', 'rgba(206,222,240,.9)', 0.4);
+            line(iso((u0 + u1) / 2, v0 + cd * 0.2, top + 2.1), iso((u0 + u1) / 2, v1 - cd * 0.18, top + 0.5),
+              'rgba(170,200,232,.65)', 0.35);
+          }
+        }
+      }
+    });
+  }
+
   /* ---------- Quader und Fassaden ---------- */
   function box(u, v, w, d, h, color, options = {}) {
     const z = options.z || 0, top = z + h;
@@ -153,6 +236,7 @@
     ctx.strokeStyle = 'rgba(255,255,255,.28)';
     ctx.lineWidth = 0.6;
     ctx.stroke();
+    occlude(u, v, w, d, z, top, options.deco !== false && w * d >= 0.045 && top >= 7);
   }
 
   // Punkt auf einer sichtbaren Wand: t läuft von links nach rechts über die Wand
@@ -184,6 +268,9 @@
           else if (r < 0.38) glass = [150, 176, 190];      // Himmel spiegelt sich
           else glass = [66, 87, 106];
           wallRect(b, side, t0, t1, z0, z1, rgb(glass, dim));
+          // Nachts brennt in etwa jedem zweiten Fenster Licht
+          const night = (r * 7.131) % 1;
+          if (powered && night < 0.46) glow(b, side, t0, t1, z0, z1, NIGHT_WARM[Math.floor(night * 31) % 4]);
         }
       }
     }
@@ -214,6 +301,17 @@
         line(onWall(b, side, t, z), onWall(b, side, t, z + h), rgb([25, 35, 48], 1, 0.32), 0.5);
       }
       if (powered) {
+        for (let level = 0; level + 4.2 <= h; level += 4.2) {
+          for (let column = 0; column < 5; column++) {
+            const night = mix(level + u * 13 + v * 7, column + (side === 'L' ? 0 : 9));
+            if (night < 0.4) {
+              glow(b, side, column * 0.2 + 0.025, column * 0.2 + 0.175, z + level + 0.9, z + level + 3.5,
+                NIGHT_COOL[Math.floor(night * 29) % 3]);
+            }
+          }
+        }
+      }
+      if (powered) {
         for (let k = 0; k < h / 7; k++) {
           const t = Math.floor(random() * 5) * 0.2, level = 4.2 * Math.floor(random() * (h / 4.2 - 1));
           wallRect(b, side, t + 0.03, t + 0.17, z + level + 0.8, z + level + 3.6, rgb([240, 220, 160], dim, 0.75));
@@ -223,7 +321,8 @@
   }
 
   // Satteldach; der First läuft entlang u oder v
-  function gable(u, v, w, d, base, rise, color, wall, axis = 'u') {
+  function gable(u, v, w, d, base, rise, color, wall, axis = 'u', options = {}) {
+    const panels = layers.deco.solar && options.deco !== false && w * d >= 0.03;
     const o = 0.025; // Dachüberstand
     const u0 = u - w / 2, u1 = u + w / 2, v0 = v - d / 2, v1 = v + d / 2;
     castBox(u, v, w * 0.8, d * 0.8, rise * 0.7, base);
@@ -243,6 +342,7 @@
       poly([a, b, r1, r0], rgb(color, 1.1));
       courses(a, b, r0, r1);
       line(r0, r1, rgb(color, 1.4), 0.8);
+      if (panels) slopePanels(a, b, r0, r1);
     } else {
       const r0 = iso(u, v0 - o, base + rise), r1 = iso(u, v1 + o, base + rise);
       poly([iso(u0 - o, v0 - o, base), iso(u0 - o, v1 + o, base), r1, r0], rgb(color, 1.12));
@@ -251,7 +351,9 @@
       poly([a, b, r0, r1], rgb(color, 0.76));
       courses(a, b, r1, r0);
       line(r0, r1, rgb(color, 1.4), 0.8);
+      if (panels) slopePanels(a, b, r1, r0);
     }
+    occlude(u, v, w * 0.92, d * 0.92, base, base + rise * 0.72);
   }
 
   function cylinder(u, v, radius, h, color, options = {}) {
@@ -272,6 +374,7 @@
     ctx.fillStyle = g;
     ctx.fill();
     ellipse(x, y - h, rx, ry, rgb(color, 1.12));
+    occlude(u, v, radius * 1.7, radius * 1.7, z, z + h);
   }
 
   function chimney(u, v, h, options = {}) {
@@ -292,6 +395,7 @@
   /* ---------- Natur ---------- */
   function leafTree(u, v, size, color) {
     const [x, y] = iso(u, v);
+    occlude(u, v, 0.13 * size, 0.13 * size, 3 * size, 16 * size);
     castBlob(u, v, 6.5 * size, 11 * size);
     ellipse(x + 1, y + 0.5, 4 * size, 1.8 * size, 'rgba(15,25,10,.3)');
     line([x, y], [x, y - 7 * size], '#5a4330', 1.7 * size);
@@ -308,6 +412,7 @@
 
   function pineTree(u, v, size, color) {
     const [x, y] = iso(u, v);
+    occlude(u, v, 0.11 * size, 0.11 * size, 3 * size, 17 * size);
     castBlob(u, v, 5 * size, 13 * size);
     ellipse(x + 1, y + 0.5, 3.5 * size, 1.5 * size, 'rgba(15,25,10,.3)');
     line([x, y], [x, y - 5 * size], '#4c3827', 1.5 * size);
@@ -683,7 +788,15 @@
     }
   }
 
-  function road(links, bridge, variant, avenue, wide) {
+  function streetLamp(u, v, z) {
+    const [x, y] = iso(u, v, z);
+    line([x, y], [x, y - 12], '#4c545c', 0.9);
+    line([x, y - 12], [x + 2.6, y - 12.6], '#4c545c', 0.8);
+    dot(x + 3, y - 12.3, 1.1, '#e9edf0');
+    layers.lamps.push({ x: x + 3, y: y - 12.3, ground: y + 1 });
+  }
+
+  function road(links, bridge, variant, avenue, wide, leafy) {
     flat();
     const z = bridge ? 5 : 0;
     const { asphalt, walk } = ROAD_SIZES[avenue ? 'avenue' : 'street'];
@@ -737,9 +850,21 @@
     ctx.restore();
 
     if (bridge) railings(links, z);
-    if (avenue && !bridge && (links === 3 || links === 12)) {
+    const straight = links === 3 || links === 12;
+    // Laternen und Bäume stehen auf der hinteren Seite, damit Autos davor vorbeifahren
+    const far = avenue ? -0.45 : -0.355;
+    const spot = (t) => (links === 3 ? [t, far] : [far, t]);
+    if (straight && !wide && variant % 2 === 0) {
+      raised();
+      streetLamp(...spot(0.08), z);
+    }
+    if (avenue && !bridge && straight) {
       raised();
       for (const t of [-0.25, 0.25]) leafTree(links === 3 ? t : 0, links === 3 ? 0 : t, 0.55, pick(LEAVES));
+    }
+    if (leafy && !bridge && straight && !wide) {
+      raised();
+      for (const t of [-0.3, 0.34]) leafTree(...spot(t), 0.52, pick(LEAVES));
     }
   }
 
@@ -800,7 +925,7 @@
   }
 
   function crossing(links, railLinks, bridge, variant) {
-    road(links, bridge, variant, false);
+    road(links, bridge, variant, false, true);
     flat();
     onGround(bridge ? 5 : 0);
     track(railLinks, false);
@@ -888,15 +1013,20 @@
   };
 
   /*
-   * target: { ground, solid, shadows: [], emitters: [] }
-   * what:   { kind, type, level, design, powered, links, railLinks, bridge, avenue, variant, size }
+   * target: { ground, solid, shadows: [], emitters: [] }; Lichter und Laternen kommen dazu
+   * what:   { kind, type, level, design, powered, links, railLinks, bridge, avenue, variant, size,
+   *           solar, greenRoof, leafy }
    */
   function paint(target, what) {
     layers = target;
+    layers.solids = [];
+    layers.lights = [];
+    layers.lamps = [];
+    layers.deco = { solar: Boolean(what.solar), green: Boolean(what.greenRoof) };
     const { kind, type, level, powered, variant } = what;
     random = seeded((variant + 1) * 7919 + (type || 0) * 131 + (level || 0) * 17 + (what.design || 0) * 53);
     flat();
-    if (kind === 'road') road(what.links, what.bridge, variant, what.avenue, what.wide);
+    if (kind === 'road') road(what.links, what.bridge, variant, what.avenue, what.wide, what.leafy);
     else if (kind === 'rail') railway(what.links, what.bridge);
     else if (kind === 'crossing') crossing(what.links, what.railLinks, what.bridge, variant);
     else if (kind === 'forest') forest();
@@ -905,6 +1035,8 @@
     else if (kind === 'civic') civic[type](powered, variant);
     else if (level === 0) emptyPlot(type);
     else root.ArtZones.design(type, level, what.design).paint(powered);
+    if (kind === 'zone' && level && (layers.deco.solar || layers.deco.green)) decorateRoofs();
+    layers.lights = layers.lights.filter((l) => !hidden(l.from, l.u, l.v, l.z));
   }
 
   // Werkzeugkasten für die anderen Zeichen-Dateien
@@ -913,6 +1045,7 @@
     flat, raised, pick, between, rgb, hex, iso, poly, line, dot, ellipse, patch, gradient, onGround,
     castBox, castBlob, box, onWall, wallRect, windows, block, curtain, gable, cylinder, chimney,
     leafTree, pineTree, tree, bush, hedge, car, label, lot, speckle, parkingBays, crane, track,
+    occlude, glow, streetLamp,
     get ctx() { return ctx; },
     random: () => random(),
     emit(emitter) { layers.emitters.push(emitter); }

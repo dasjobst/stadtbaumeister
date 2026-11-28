@@ -1,4 +1,4 @@
-/* Prüft die Spiellogik: alte Spielstände, große Gebäude, Verkehr und Ausbaustufen */
+/* Prüft die Spiellogik: alte Spielstände, große Gebäude, Verkehr, Ausbaustufen, U-Bahn und Umwelt */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -178,11 +178,13 @@ test('Gebäude, die Strom brauchen, wirken nur mit Strom', () => {
 });
 
 test('Jedes Gebäude lässt sich bauen, speichern und wieder laden', () => {
-  const buildable = Object.keys(Sim.BUILDINGS).map(Number).filter((t) => Sim.BUILDINGS[t].cat);
+  const buildable = Object.keys(Sim.BUILDINGS).map(Number)
+    .filter((t) => Sim.BUILDINGS[t].cat && !Sim.BUILDINGS[t].toolOnly);
   for (const type of buildable) {
     const s = meadow();
     for (let y = 10; y < 46; y++) s.terrain[at(19 + Sim.sizeOf(type) + 1, y)] = 0;
     const b = Sim.BUILDINGS[type];
+    if (b.onWater) for (let y = 18; y < 26; y++) for (let x = 18; x < 26; x++) s.terrain[at(x, y)] = 1;
     if (b.needsWater) for (let y = 18; y < 26; y++) s.terrain[at(20 - ((Sim.sizeOf(type) - 1) >> 1) - 1, y)] = 1;
     if (b.needsRoad) put(s, 20, 21, T.ROAD);
     const result = put(s, 20, 20, type);
@@ -202,6 +204,288 @@ test('Beschädigte große Gebäude werden abgelehnt', () => {
   for (const bad of ['0*999999999', '99,0*3135', '0*3135', '']) {
     assert.throws(() => Sim.deserialize(JSON.stringify({ ...text, type: bad })), /beschädigt/, bad);
   }
+});
+
+/* ---------- U-Bahn ---------- */
+// Straße mit Strom
+function subwayTown() {
+  const s = meadow();
+  put(s, 14, 21, T.WIND);
+  put(s, 15, 21, T.WIND);
+  line(s, T.ROAD, 14, 34, 22);
+  return s;
+}
+const zones = (s, type, level, x0, x1, rows) => {
+  for (let x = x0; x <= x1; x++) for (const y of rows) { s.type[at(x, y)] = type; s.level[at(x, y)] = level; }
+};
+// Großes Gaskraftwerk westlich der Siedlung
+const bigPower = (s) => { put(s, 11, 21, T.GAS); line(s, T.ROAD, 13, 13, 22); s.work.fill(0); };
+
+test('U-Bahn fährt erst mit Tunnel zwischen zwei Stationen mit genug Abstand', () => {
+  const s = subwayTown();
+  assert.match(Sim.canBuild(s, 20, 17, T.SUBSTATION).reason, /Straße/);
+  const money = s.money;
+  assert.ok(put(s, 18, 21, T.SUBSTATION).built);
+  assert.strictEqual(money - s.money, Sim.BUILDINGS[T.SUBSTATION].cost + Sim.BUILDINGS[T.TUBE].cost);
+  assert.strictEqual(s.tube[at(18, 21)], 1, 'die Station bringt ihren Tunnel mit');
+  assert.strictEqual(s.active[at(18, 21)], 0, 'eine Station allein fährt nicht');
+  put(s, 21, 21, T.SUBSTATION);
+  for (let x = 19; x <= 20; x++) put(s, x, 21, T.TUBE);
+  assert.strictEqual(s.active[at(18, 21)], 0, 'zu dicht beieinander');
+  put(s, 28, 21, T.SUBSTATION);
+  assert.strictEqual(s.active[at(28, 21)], 0, 'noch ohne Verbindung');
+  for (let x = 22; x <= 27; x++) assert.ok(put(s, x, 21, T.TUBE).built);
+  assert.ok(s.active[at(28, 21)] && s.active[at(18, 21)]);
+  assert.strictEqual(s.stats.longestLine, 3);
+  assert.ok(s.transit[at(28, 18)] >= 0.3);
+  assert.strictEqual(s.line[at(24, 21)], s.line[at(18, 21)]);
+  // Eine Lücke im Tunnel trennt die Linie
+  assert.ok(put(s, 24, 21, Sim.UNTUBE).built);
+  assert.strictEqual(s.active[at(28, 21)], 0);
+});
+
+test('Tunnel laufen unter Häusern und Wasser; Abriss einer Station lässt den Tunnel liegen', () => {
+  const s = subwayTown();
+  put(s, 20, 25, T.CITYPARK);
+  assert.ok(put(s, 20, 25, T.TUBE).built);
+  assert.strictEqual(s.type[at(20, 25)], T.CITYPARK);
+  s.terrain[at(30, 30)] = 1;
+  const money = s.money;
+  assert.ok(put(s, 30, 30, T.TUBE).built);
+  assert.strictEqual(money - s.money, 150);
+  assert.match(Sim.canBuild(s, 30, 30, T.TUBE).reason, /schon/);
+  put(s, 18, 21, T.SUBSTATION);
+  assert.match(Sim.canBuild(s, 18, 21, Sim.UNTUBE).reason, /Station/);
+  put(s, 18, 21, Sim.BULLDOZE);
+  assert.strictEqual(s.type[at(18, 21)], T.NONE);
+  assert.strictEqual(s.tube[at(18, 21)], 1);
+  assert.ok(Sim.canBuild(s, 18, 21, Sim.UNTUBE).ok);
+});
+
+test('U-Bahn zählt Fahrgäste, bringt Fahrgeld und entlastet die Straßen', () => {
+  const s = subwayTown();
+  bigPower(s);
+  zones(s, T.RES, 3, 17, 31, [20, 23]);
+  Sim.recompute(s);
+  const trips = s.stats.carTrips;
+  for (const x of [18, 30]) {
+    s.type[at(x, 23)] = 0;
+    s.level[at(x, 23)] = 0;
+    assert.ok(put(s, x, 23, T.SUBSTATION).built);
+  }
+  for (let x = 19; x <= 29; x++) put(s, x, 23, T.TUBE);
+  assert.ok(s.stats.riders > 100, `Fahrgäste ${s.stats.riders}`);
+  assert.ok(s.riders[at(18, 23)] > 0 && s.riders[at(30, 23)] > 0);
+  const fares = Sim.computeBudget(s).fares;
+  assert.ok(fares > 0);
+  assert.ok(s.stats.carTrips < trips * 0.8, 'deutlich weniger Autofahrten');
+  Sim.setPolicy(s, 'fares', true);
+  assert.ok(Sim.computeBudget(s).fares < fares * 0.5);
+});
+
+/* ---------- Umwelt ---------- */
+test('Sauberer Strom wird zuerst genutzt, Kohle springt nur ein, wenn er nicht reicht', () => {
+  const s = meadow();
+  line(s, T.ROAD, 14, 34, 22);
+  put(s, 14, 21, T.COAL);
+  put(s, 16, 21, T.WIND);
+  zones(s, T.RES, 3, 18, 24, [21]);
+  Sim.recompute(s);
+  assert.strictEqual(s.load[at(14, 21)], 0, 'Kohle ruht');
+  assert.strictEqual(s.stats.renewable, 1);
+  assert.strictEqual(s.stats.eco.sources.power, 0);
+  const calm = s.pollution[at(14, 24)];
+  zones(s, T.RES, 5, 18, 33, [20, 23]);
+  Sim.recompute(s);
+  assert.ok(s.load[at(14, 21)] > 0.2, `jetzt hilft die Kohle (${s.load[at(14, 21)]})`);
+  assert.ok(s.stats.renewable < 0.6);
+  assert.ok(s.stats.eco.sources.power > 15);
+  assert.ok(s.pollution[at(14, 24)] > calm + 0.05, 'unter Last qualmt sie stärker');
+});
+
+test('Batteriespeicher holen bis zu 30 % mehr aus Wind und Sonne', () => {
+  const s = meadow();
+  line(s, T.ROAD, 14, 34, 22);
+  for (let x = 14; x < 24; x++) put(s, x, 21, T.WIND);
+  assert.strictEqual(s.stats.powerSupply, 550);
+  put(s, 26, 21, T.STORAGE);
+  assert.strictEqual(s.stats.powerSupply, 700);
+  put(s, 27, 21, T.STORAGE);
+  assert.strictEqual(s.stats.powerSupply, 715, 'mehr als 30 % geht nicht');
+});
+
+test('Umweltprogramme wirken, kosten Geld und brauchen die passende Stadtstufe', () => {
+  const s = meadow();
+  line(s, T.ROAD, 14, 34, 22);
+  bigPower(s);
+  zones(s, T.RES, 4, 16, 33, [20, 21, 23]);
+  Sim.recompute(s);
+  const base = { demand: s.stats.powerDemand, ...s.stats.eco.sources, pollution: s.pollution[at(20, 20)] };
+  s.sandbox = false;
+  assert.strictEqual(Sim.setPolicy(s, 'emobil', true), false, 'noch gesperrt');
+  s.sandbox = true;
+  Sim.setPolicy(s, 'solar', true);
+  assert.ok(s.stats.powerDemand < base.demand * 0.75);
+  Sim.setPolicy(s, 'solar', false);
+  Sim.setPolicy(s, 'heat', true);
+  assert.ok(s.stats.powerDemand > base.demand * 1.1);
+  const dirtyHeat = s.stats.eco.sources.heating;
+  assert.ok(dirtyHeat < base.heating * 0.6);
+  Sim.setPolicy(s, 'emobil', true);
+  const dirtyTraffic = s.stats.eco.sources.traffic;
+  assert.ok(dirtyTraffic < base.traffic * 0.65);
+  // Mit Ökostrom bringen Wärmepumpen und E-Autos noch viel mehr
+  const gas = s.type.indexOf(Sim.T.GAS);
+  put(s, gas % N, (gas / N) | 0, Sim.BULLDOZE);
+  for (const y of [18, 25, 27]) {
+    line(s, T.ROAD, 13, 34, y);
+    for (let x = 14; x <= 33; x++) put(s, x, y === 18 ? 17 : y + 1, T.WIND);
+  }
+  line(s, T.ROAD, 13, 13, 19);
+  line(s, T.ROAD, 13, 13, 24);
+  line(s, T.ROAD, 13, 13, 26);
+  assert.strictEqual(s.stats.renewable, 1);
+  assert.ok(s.stats.eco.sources.heating < dirtyHeat * 0.4, `Heizen ${s.stats.eco.sources.heating} statt ${dirtyHeat}`);
+  assert.ok(s.stats.eco.sources.traffic < dirtyTraffic * 0.45);
+  Sim.setPolicy(s, 'green', true);
+  assert.ok(s.pollution[at(20, 20)] <= base.pollution);
+  assert.ok(Sim.computeBudget(s).programs > 50);
+  assert.strictEqual(Sim.setPolicy(s, 'gibtsnicht', true), false);
+});
+
+test('Wachsende Städte brauchen Kläranlage und Recycling', () => {
+  const s = meadow();
+  line(s, T.ROAD, 14, 34, 22);
+  bigPower(s);
+  zones(s, T.RES, 5, 16, 33, [20, 21, 23, 24]);
+  s.tax = 0; // hält die Zufriedenheit der engen Testsiedlung im messbaren Bereich
+  Sim.recompute(s);
+  assert.ok(s.stats.pop > 3000, `Einwohner ${s.stats.pop}`);
+  assert.ok(s.stats.wasteProblem > 0.9 && s.stats.waterProblem > 0.9);
+  const before = { happy: s.stats.happiness, score: s.stats.eco.score };
+  assert.strictEqual(Sim.computeBudget(s).fees, 0);
+  line(s, T.ROAD, 13, 13, 19);
+  line(s, T.ROAD, 13, 13, 20);
+  line(s, T.ROAD, 13, 13, 21);
+  line(s, T.ROAD, 14, 34, 19);
+  for (const [x, type] of [[18, T.SEWAGE], [24, T.RECYCLING], [28, T.RECYCLING]]) {
+    assert.ok(put(s, x, 17, type).built);
+  }
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.strictEqual(s.stats.waterProblem, 0, `Abwasser ${s.stats.sewageCover}`);
+  assert.strictEqual(s.stats.wasteProblem, 0, `Müll ${s.stats.recycleShare}`);
+  assert.ok(s.stats.happiness > before.happy + 8, `${before.happy} -> ${s.stats.happiness}`);
+  // Die Gebühren tragen den Unterhalt: Wer vorsorgt, steht auch in der Kasse besser da
+  const upkeep = Sim.BUILDINGS[T.SEWAGE].upkeep + 2 * Sim.BUILDINGS[T.RECYCLING].upkeep;
+  assert.ok(Sim.computeBudget(s).fees > upkeep * 1.5, `Gebühren ${Sim.computeBudget(s).fees}, Unterhalt ${upkeep}`);
+  assert.ok(s.stats.eco.score > before.score + 15);
+});
+
+test('Aufforsten pflanzt Wald, der CO₂ bindet', () => {
+  const s = meadow();
+  const sink = s.stats.eco.sinks.forest;
+  const money = s.money;
+  assert.strictEqual(Sim.build(s, [[20, 20], [21, 20]], T.PLANT).built, 2);
+  assert.strictEqual(money - s.money, 50);
+  assert.strictEqual(s.terrain[at(20, 20)], 2);
+  assert.strictEqual(s.type[at(20, 20)], T.NONE);
+  assert.ok(s.stats.eco.sinks.forest > sink);
+  assert.match(Sim.canBuild(s, 20, 20, T.PLANT).reason, /Wald/);
+  s.terrain[at(25, 25)] = 1;
+  assert.match(Sim.canBuild(s, 25, 25, T.PLANT).reason, /Wasser/);
+});
+
+test('Offshore-Windpark steht nur im Wasser und braucht Anschluss ans Netz', () => {
+  const s = meadow();
+  for (let y = 24; y < 40; y++) for (let x = 14; x < 34; x++) s.terrain[at(x, y)] = 1;
+  assert.match(Sim.canBuild(s, 20, 20, T.OFFSHORE).reason, /Wasser/);
+  line(s, T.ROAD, 14, 30, 23);
+  zones(s, T.RES, 2, 14, 20, [22]);
+  assert.ok(put(s, 18, 24, T.OFFSHORE).built);
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.ok(s.powered[at(16, 22)], 'direkt an der Küste liefert er Strom');
+  put(s, 28, 32, T.OFFSHORE);
+  assert.strictEqual(s.stats.idlePlants, 1, 'weit draußen ohne Anschluss');
+});
+
+test('Umweltziele werden genau einmal belohnt', () => {
+  const s = subwayTown();
+  bigPower(s);
+  s.sandbox = false;
+  s.milestone = 6;
+  zones(s, T.RES, 3, 16, 32, [23]);
+  zones(s, T.IND, 3, 33, 33, [23]);
+  for (const x of [17, 23, 29]) assert.ok(put(s, x, 21, T.SUBSTATION).built);
+  for (let x = 18; x <= 28; x++) if (!s.tube[at(x, 21)]) put(s, x, 21, T.TUBE);
+  const money = s.money;
+  const first = Sim.tick(s).filter((e) => e.kind === 'goal').map((e) => e.goal);
+  assert.ok(first.includes('subway'), first.join());
+  assert.ok(Sim.goalReached(s, 'subway'));
+  assert.ok(s.money > money + 2500);
+  const again = Sim.tick(s).filter((e) => e.kind === 'goal' && e.goal === 'subway');
+  assert.deepStrictEqual(again, []);
+});
+
+test('„Saubere Luft“ gibt es nicht, solange Kohle läuft', () => {
+  const s = meadow();
+  line(s, T.ROAD, 14, 34, 22);
+  put(s, 14, 21, T.COAL);
+  zones(s, T.RES, 3, 26, 33, [20, 21, 23, 24]);
+  Sim.recompute(s);
+  assert.ok(s.stats.pop >= 500 && s.stats.avgPollution <= 0.05, `${s.stats.pop} Einw., Dreck ${s.stats.avgPollution}`);
+  const air = (events) => events.some((e) => e.goal === 'air');
+  assert.strictEqual(air(Sim.tick(s)), false, 'das Kohlekraftwerk läuft noch');
+  for (let x = 15; x <= 25; x++) put(s, x, 21, T.WIND);
+  assert.strictEqual(s.load[at(14, 21)], 0);
+  assert.strictEqual(air(Sim.tick(s)), true);
+});
+
+/* ---------- Spielstände ---------- */
+test('Spielstand der zweiten Version wird übernommen, mit Schonfrist', () => {
+  const v2 = fs.readFileSync(path.join(__dirname, 'fixtures', 'stadt-v2.json'), 'utf8');
+  const old = JSON.parse(v2);
+  const s = Sim.deserialize(v2);
+  assert.strictEqual(JSON.parse(Sim.serialize(s)).type, old.type);
+  assert.strictEqual(s.money, old.money);
+  assert.strictEqual(s.grace, Sim.GRACE_MONTHS);
+  assert.ok(s.stats.wasteNeed > 0.5, 'der Mangel wird angezeigt');
+  assert.strictEqual(s.stats.wasteProblem, 0, 'wirkt aber noch nicht');
+  const pop = s.stats.pop;
+  s.disasters = false;
+  for (let k = 0; k < 12; k++) Sim.tick(s);
+  assert.ok(s.stats.pop > pop * 0.9);
+  for (let k = 0; k < 30; k++) Sim.tick(s);
+  assert.strictEqual(s.grace, 0);
+  assert.ok(s.stats.wasteProblem > 0.5);
+});
+
+test('Tunnel, Programme und Ziele bleiben beim Speichern erhalten; Unsinn wird abgelehnt', () => {
+  const s = subwayTown();
+  put(s, 18, 21, T.SUBSTATION);
+  put(s, 30, 30, T.TUBE);
+  Sim.setPolicy(s, 'solar', true);
+  Sim.setPolicy(s, 'rules', true);
+  s.goals = 5;
+  const text = Sim.serialize(s);
+  const copy = Sim.deserialize(text);
+  assert.strictEqual(Sim.serialize(copy), text);
+  assert.strictEqual(copy.tube[at(30, 30)], 1);
+  assert.ok(Sim.hasPolicy(copy, 'solar') && Sim.hasPolicy(copy, 'rules') && !Sim.hasPolicy(copy, 'heat'));
+  const data = JSON.parse(text);
+  for (const [key, bad] of [['policies', 64], ['goals', -1], ['goals', 1.5], ['grace', 99], ['tube', '2,0*3135']]) {
+    assert.throws(() => Sim.deserialize(JSON.stringify({ ...data, [key]: bad })), /beschädigt/, `${key}=${bad}`);
+  }
+  // Werkzeuge dürfen nie als Gebäude auf der Karte stehen, Stationen nie ohne Tunnel
+  for (const type of [T.TUBE, T.PLANT]) {
+    const broken = Sim.deserialize(text);
+    broken.type[at(40, 40)] = type;
+    assert.throws(() => Sim.deserialize(Sim.serialize(broken)), /beschädigt/);
+  }
+  const headless = Sim.deserialize(text);
+  headless.tube[at(18, 21)] = 0;
+  assert.throws(() => Sim.deserialize(Sim.serialize(headless)), /beschädigt/);
 });
 
 if (failed) process.exitCode = 1;

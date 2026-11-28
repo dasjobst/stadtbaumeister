@@ -1,4 +1,4 @@
-/* Stadtbaumeister – Autos, Züge, Schiffe und Flugzeuge (nur Optik, ändert nichts am Spiel) */
+/* Stadtbaumeister – Autos, Menschen, Züge, U-Bahnen, Schiffe und Flugzeuge (nur Optik, ändert nichts am Spiel) */
 (function (root) {
   'use strict';
   const { T } = root.Sim;
@@ -6,6 +6,9 @@
 
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const CAR_COLORS = ['#e8483b', '#f4f4f2', '#2f6fd6', '#f2c318', '#33363d', '#3fae6a'];
+  // Mit E-Mobilität fahren helle Elektroautos
+  const EV_COLORS = ['#f4f7f8', '#2fbcae', '#f4f7f8', '#3c8fe0', '#d7dde2', '#7ccf68'];
+  const CLOTHES = ['#c4443a', '#2f5f9e', '#e0b23c', '#4a4452', '#e8e4da', '#4f8a54', '#d9728f'];
   const WAGONS = 4;
   const WAGON_GAP = 0.44;
 
@@ -14,14 +17,16 @@
 
   function create() {
     const cars = [];
+    const walkers = [];
+    const metros = [];
     const trains = [];
     const boats = [];
     let plane = null;
     let nextPlane = 4000;
-    const frame = { cars: new Map(), trains: new Map(), boats: new Map(), plane: null };
+    const frame = { cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), plane: null };
 
     function reset() {
-      cars.length = trains.length = boats.length = 0;
+      cars.length = walkers.length = metros.length = trains.length = boats.length = 0;
       plane = null;
       nextPlane = 4000;
     }
@@ -39,13 +44,18 @@
         const forward = options.filter(([dx, dy]) => !(dx === -car.dx && dy === -car.dy));
         return any(forward.length ? forward : options);
       };
-      const wanted = Math.min(160, Math.floor(s.stats.pop / 22), roads.length);
+      // Wer Bus, Rad oder Bahn nimmt, steht nicht auf der Straße
+      const wanted = Math.min(160, Math.floor((s.stats.pop / 22) * (1 - (s.stats.avgTransit || 0))), roads.length);
+      const electric = root.Sim.hasPolicy(s, 'emobil');
       let tries = 0;
       while (cars.length < wanted && tries++ < 200) {
         const i = any(roads);
         // Auf vollen Straßen sind mehr Autos unterwegs
         if (Math.random() > 0.3 + s.traffic[i] * 0.7) continue;
-        cars.push({ x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, lane: Math.random(), color: any(CAR_COLORS) });
+        cars.push({
+          x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, lane: Math.random(),
+          paint: Math.floor(Math.random() * CAR_COLORS.length)
+        });
       }
       cars.length = Math.min(cars.length, wanted);
 
@@ -74,8 +84,102 @@
           u: car.dx * along - car.dy * side,
           v: car.dy * along + car.dx * side,
           alongU: car.dx !== 0,
-          color: car.color
+          forward: car.dx || car.dy,
+          color: (electric ? EV_COLORS : CAR_COLORS)[car.paint]
         });
+      }
+    }
+
+    /* ---------- Fußgänger und Radfahrer ---------- */
+    function updateWalkers(s, dt, moving, roads) {
+      const isRoad = (x, y) => inMap(x, y) && root.Sim.isRoad(s.type[y * N + x]);
+      const wanted = Math.min(150, Math.floor(s.stats.pop / 28), roads.length * 2);
+      const cycling = 0.15 + (s.stats.avgTransit || 0) * 0.7;
+      let tries = 0;
+      while (walkers.length < wanted && tries++ < 120) {
+        const i = any(roads);
+        walkers.push({
+          x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, side: Math.random() < 0.65 ? 1 : -1,
+          bike: Math.random() < cycling, color: any(CLOTHES), phase: Math.random() * 10
+        });
+      }
+      walkers.length = Math.min(walkers.length, wanted);
+
+      for (let k = walkers.length - 1; k >= 0; k--) {
+        const walker = walkers[k];
+        if (moving) {
+          walker.t += dt * (walker.bike ? 0.00075 : 0.00028);
+          walker.phase += dt * 0.012;
+        }
+        if (walker.t >= 1) {
+          walker.x += walker.dx;
+          walker.y += walker.dy;
+          walker.t = 0;
+          const options = isRoad(walker.x, walker.y)
+            ? DIRS.filter(([dx, dy]) => isRoad(walker.x + dx, walker.y + dy)) : [];
+          const onwards = options.filter(([dx, dy]) => !(dx === -walker.dx && dy === -walker.dy));
+          if (!options.length) { walkers.splice(k, 1); continue; }
+          [walker.dx, walker.dy] = any(onwards.length ? onwards : options);
+        }
+        const second = walker.t >= 0.5;
+        const tx = walker.x + (second ? walker.dx : 0), ty = walker.y + (second ? walker.dy : 0);
+        if (!isRoad(tx, ty)) continue;
+        const along = second ? walker.t - 1 : walker.t;
+        const i = ty * N + tx;
+        // Auf dem Gehweg, Radfahrer etwas näher an der Fahrbahn
+        const side = (s.type[i] === T.AVENUE ? 0.45 : walker.bike ? 0.28 : 0.355) * walker.side;
+        put(frame.walkers, i, {
+          u: walker.dx ? walker.dx * along : side,
+          v: walker.dx ? side : walker.dy * along,
+          bike: walker.bike, color: walker.color,
+          step: walker.bike ? 0 : Math.abs(Math.sin(walker.phase)) * 0.9
+        });
+      }
+    }
+
+    /* ---------- U-Bahnen ---------- */
+    function updateMetros(s, dt, moving) {
+      const inTube = (x, y) => inMap(x, y) && s.tube[y * N + x] === 1;
+      // Je Linie mit fahrenden Stationen ein Zug
+      const homes = new Map();
+      for (let i = 0; i < s.type.length; i++) {
+        if (s.type[i] === T.SUBSTATION && s.active[i] && !homes.has(s.line[i])) homes.set(s.line[i], i);
+      }
+      for (let k = metros.length - 1; k >= 0; k--) {
+        const metro = metros[k];
+        const [x, y] = metro.route[0];
+        const fine = homes.has(metro.line) && metro.route.every(([a, b]) => inTube(a, b)) && s.line[y * N + x] === metro.line;
+        if (!fine) metros.splice(k, 1);
+      }
+      for (const [line, i] of homes) {
+        if (metros.length >= 8 || metros.some((m) => m.line === line)) continue;
+        const start = [i % N, (i / N) | 0];
+        metros.push({ line, route: [start, start], t: 1 });
+      }
+
+      for (const metro of metros) {
+        if (moving) metro.t += dt * 0.0034;
+        while (metro.t >= 1) {
+          const [x, y] = metro.route[0], [px, py] = metro.route[1];
+          const dx = x - px, dy = y - py;
+          const options = DIRS.filter(([ax, ay]) => inTube(x + ax, y + ay));
+          if (!options.length) { metro.t = 0; break; }
+          const straight = options.find(([ax, ay]) => ax === dx && ay === dy);
+          const onwards = options.filter(([ax, ay]) => !(ax === -dx && ay === -dy));
+          const [ax, ay] = straight && Math.random() < 0.8 ? straight : any(onwards.length ? onwards : options);
+          metro.route.unshift([x + ax, y + ay]);
+          metro.route.length = Math.min(metro.route.length, 5);
+          metro.t -= 1;
+        }
+        // Punkt `back` Felder hinter der Zugspitze
+        const at = (back) => {
+          let behind = metro.t - back, segment = 1;
+          while (behind < 0 && segment < metro.route.length - 1) { behind += 1; segment++; }
+          behind = Math.max(0, behind);
+          const [ax, ay] = metro.route[segment], [bx, by] = metro.route[segment - 1];
+          return [ax + (bx - ax) * behind, ay + (by - ay) * behind];
+        };
+        frame.metro.push({ line: metro.line, cars: [0, 0.7, 1.4].map((back) => [at(back), at(back + 0.4)]) });
       }
     }
 
@@ -212,12 +316,16 @@
     // Liefert, was in diesem Bild zu sehen ist
     function update(s, dt, moving) {
       frame.cars.clear();
+      frame.walkers.clear();
+      frame.metro.length = 0;
       frame.trains.clear();
       frame.boats.clear();
       frame.plane = null;
       const roads = [];
       for (let i = 0; i < s.type.length; i++) if (root.Sim.isRoad(s.type[i])) roads.push(i);
       updateCars(s, dt, moving, roads);
+      updateWalkers(s, dt, moving, roads);
+      updateMetros(s, dt, moving);
       updateTrains(s, dt, moving);
       updateBoats(s, dt, moving);
       updatePlane(s, dt, moving);

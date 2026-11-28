@@ -13,14 +13,20 @@
     AVENUE: 12, RAIL: 13, CROSSING: 14, BUS: 15, STATION: 16, HARBOR: 17, AIRPORT: 18,
     SOLAR: 19, GAS: 20, HOSPITAL: 21, UNIVERSITY: 22,
     PLAYGROUND: 23, SPORTS: 24, POOL: 25, CITYPARK: 26, MARINA: 27, ZOO: 28,
-    MARKET: 29, CINEMA: 30, THEATER: 31, MUSEUM: 32, STADIUM: 33, FUNPARK: 34, TVTOWER: 35
+    MARKET: 29, CINEMA: 30, THEATER: 31, MUSEUM: 32, STADIUM: 33, FUNPARK: 34, TVTOWER: 35,
+    BIKE: 36, ECHARGE: 37, SUBSTATION: 38, TUBE: 39, OFFSHORE: 40, HYDRO: 41, GEOTHERMAL: 42,
+    BIOGAS: 43, STORAGE: 44, SEWAGE: 45, RECYCLING: 46, WTE: 47, PLANT: 48, CAMPUS: 49,
+    HYDROGEN: 50, VFARM: 51
   };
-  const LAST_TYPE = T.TVTOWER;
+  const LAST_TYPE = T.VFARM;
+  const LAST_TYPE_V2 = T.TVTOWER;
 
   const CATEGORIES = [
     { id: 'zone', name: 'Zonen' },
     { id: 'traffic', name: 'Verkehr' },
-    { id: 'utility', name: 'Strom' },
+    { id: 'subway', name: 'U-Bahn' },
+    { id: 'utility', name: 'Energie' },
+    { id: 'eco', name: 'Umwelt' },
     { id: 'service', name: 'Dienste' },
     { id: 'leisure', name: 'Freizeit' },
     { id: 'fun', name: 'Unterhaltung' }
@@ -33,7 +39,12 @@
    * leisure    Freizeitangebot für Wohnungen im Umkreis: [Stärke, Reichweite]
    * appeal     hebt den Bodenwert: [Stärke, Reichweite]
    * noise      Lärm und Abgase: [Stärke, Reichweite]
-   * transit    nimmt Verkehr von den Straßen: [Anteil, Reichweite]
+   * transit    nimmt Verkehr von den Straßen: [Anteil, Reichweite]; je `mode` zählt das beste Angebot
+   * co2        Ausstoß je erzeugter Stromeinheit; saubere Kraftwerke werden zuerst genutzt
+   * volatile   Wind und Sonne: Batteriespeicher holen mehr heraus
+   * sewage     klärt Abwasser für so viele Menschen
+   * recycle    verwertet den Müll von so vielen Menschen; `burn` verbrennt ihn nur
+   * toolOnly   Werkzeug, das nie als Gebäude auf der Karte steht
    * tickets    Einnahmen je Einwohner und Monat, höchstens `cap`
    * demand     zusätzliche Nachfrage nach Arbeitsplätzen
    * trips      Verkehr, den das Gebäude anzieht
@@ -47,13 +58,17 @@
       desc: 'Erschließt Zonen und leitet Strom.' },
     [T.AVENUE]: { name: 'Allee', cat: 'traffic', rank: 3, cost: 30, upkeep: 0.6, lanes: 2.8,
       desc: 'Breite Straße, schluckt viel Verkehr. Lässt sich über eine Straße bauen.' },
-    [T.BUS]: { name: 'Bushaltestelle', cat: 'traffic', rank: 2, cost: 150, upkeep: 8, transit: [0.25, 6], needsRoad: true,
-      desc: 'Weniger Autos in der Umgebung. Muss an eine Straße.' },
+    [T.BUS]: { name: 'Bushaltestelle', cat: 'traffic', rank: 2, cost: 150, upkeep: 8, transit: [0.25, 6], mode: 'bus',
+      needsRoad: true, desc: 'Weniger Autos in der Umgebung. Muss an eine Straße.' },
+    [T.BIKE]: { name: 'Fahrradstation', cat: 'traffic', rank: 2, cost: 180, upkeep: 4, transit: [0.12, 5], mode: 'bike',
+      needsRoad: true, desc: 'Leihräder und Stellplätze. Wirkt zusätzlich zu Bus und Bahn.' },
+    [T.ECHARGE]: { name: 'E-Ladepark', cat: 'traffic', rank: 3, cost: 500, upkeep: 10, use: 6, charging: [0.6, 8],
+      needsRoad: true, desc: 'Mehr Elektroautos im Umkreis: weniger Abgase und CO₂.' },
     [T.RAIL]: { name: 'Gleis', cat: 'traffic', rank: 3, cost: 25, upkeep: 0.5,
       desc: 'Verbindet Bahnhöfe miteinander oder mit dem Kartenrand. Kreuzt Straßen.' },
     [T.CROSSING]: { name: 'Bahnübergang', cost: 25, upkeep: 0.7, lanes: 0.9 },
     [T.STATION]: { name: 'Bahnhof', cat: 'traffic', rank: 3, size: 2, cost: 1200, upkeep: 45, use: 6,
-      transit: [0.45, 11], demand: { com: 25 }, needsRail: true,
+      transit: [0.45, 11], mode: 'rail', demand: { com: 25 }, needsRail: true,
       desc: 'Braucht Gleise zu einem zweiten Bahnhof oder zum Kartenrand. Weniger Stau, mehr Handel.' },
     [T.HARBOR]: { name: 'Hafen', cat: 'traffic', rank: 4, size: 2, cost: 3500, upkeep: 100, use: 12,
       demand: { ind: 70 }, noise: [0.12, 5], trips: 150, needsWater: true,
@@ -62,14 +77,48 @@
       demand: { com: 110, ind: 80 }, noise: [0.4, 12], trips: 500, tickets: [0.03, 450],
       desc: 'Viel neue Nachfrage und Einnahmen, aber laut.' },
 
-    [T.COAL]: { name: 'Kohlekraftwerk', cat: 'utility', cost: 3000, upkeep: 60, power: 300,
-      desc: 'Viel Strom, viel Dreck.' },
-    [T.WIND]: { name: 'Windrad', cat: 'utility', cost: 900, upkeep: 10, power: 55,
-      desc: 'Sauber, aber schwach.' },
-    [T.GAS]: { name: 'Gaskraftwerk', cat: 'utility', rank: 4, size: 2, cost: 8000, upkeep: 190, power: 1100,
-      noise: [0.35, 6], desc: 'Sehr viel Strom bei mäßigem Dreck.' },
-    [T.SOLAR]: { name: 'Solarpark', cat: 'utility', rank: 4, size: 2, cost: 3200, upkeep: 20, power: 170,
-      desc: 'Sauber und günstig im Unterhalt.' },
+    [T.TUBE]: { name: 'U-Bahn-Tunnel', cat: 'subway', rank: 3, cost: 60, upkeep: 0.4, toolOnly: true,
+      desc: 'Verläuft unter Häusern, Straßen und Flüssen. Mit der Maus ziehen.' },
+    [T.SUBSTATION]: { name: 'U-Bahn-Station', cat: 'subway', rank: 3, cost: 900, upkeep: 28, use: 5,
+      transit: [0.3, 7], mode: 'subway', needsRoad: true,
+      desc: 'Verbinde zwei Stationen (mindestens 5 Felder Abstand) mit einem Tunnel. Bringt Fahrgeld.' },
+
+    [T.COAL]: { name: 'Kohlekraftwerk', cat: 'utility', cost: 3000, upkeep: 60, power: 300, co2: 1,
+      desc: 'Billiger Strom mit viel Dreck und CO₂. Läuft nur, wenn sauberer Strom nicht reicht.' },
+    [T.WIND]: { name: 'Windrad', cat: 'utility', cost: 900, upkeep: 10, power: 55, co2: 0, volatile: true,
+      desc: 'Sauberer Strom. Wird vor Kohle und Gas genutzt.' },
+    [T.SOLAR]: { name: 'Solarpark', cat: 'utility', rank: 2, size: 2, cost: 2400, upkeep: 20, power: 170, co2: 0,
+      volatile: true, desc: 'Sauber und günstig im Unterhalt.' },
+    [T.STORAGE]: { name: 'Batteriespeicher', cat: 'utility', rank: 3, cost: 1200, upkeep: 12, storage: 150,
+      desc: 'Rettet überschüssigen Wind- und Sonnenstrom: bis zu 30 % mehr Leistung im selben Netz.' },
+    [T.HYDRO]: { name: 'Wasserkraftwerk', cat: 'utility', rank: 3, size: 2, cost: 4000, upkeep: 40, power: 280, co2: 0,
+      needsWater: true, desc: 'Gleichmäßiger sauberer Strom. Muss ans Wasser.' },
+    [T.OFFSHORE]: { name: 'Offshore-Windpark', cat: 'utility', rank: 3, size: 2, cost: 4200, upkeep: 40, power: 340,
+      co2: 0, volatile: true, onWater: true,
+      desc: 'Steht im Wasser, höchstens 1 Feld Abstand zu Straße oder Gebäude (Stromkabel).' },
+    [T.BIOGAS]: { name: 'Biogasanlage', cat: 'utility', rank: 3, size: 2, cost: 2600, upkeep: 55, power: 200, co2: 0.08,
+      recycle: 1500, noise: [0.06, 3], desc: 'Fast klimafreundlicher Strom aus Bioabfall.' },
+    [T.GEOTHERMAL]: { name: 'Geothermie-Werk', cat: 'utility', rank: 4, size: 2, cost: 9000, upkeep: 90, power: 560,
+      co2: 0, desc: 'Viel sauberer Strom aus Erdwärme.' },
+    [T.GAS]: { name: 'Gaskraftwerk', cat: 'utility', rank: 4, size: 2, cost: 8000, upkeep: 190, power: 1100, co2: 0.45,
+      noise: [0.35, 6], desc: 'Sehr viel Strom bei mäßigem Dreck und CO₂.' },
+
+    [T.PLANT]: { name: 'Aufforsten', cat: 'eco', cost: 25, upkeep: 0, toolOnly: true,
+      desc: 'Pflanzt Wald. Er bindet CO₂ und filtert die Luft.' },
+    [T.SEWAGE]: { name: 'Kläranlage', cat: 'eco', rank: 2, size: 2, cost: 800, upkeep: 14, use: 6, sewage: 6000,
+      noise: [0.05, 3], desc: 'Bringt Gebühren. Reinigt das Abwasser von 6.000 Menschen. Hält Flüsse und Seen sauber.' },
+    [T.RECYCLING]: { name: 'Recyclinghof', cat: 'eco', rank: 2, size: 2, cost: 700, upkeep: 12, use: 4,
+      recycle: 4000, trips: 40, desc: 'Verwertet den Müll von 4.000 Menschen und bringt Gebühren.' },
+    [T.WTE]: { name: 'Müllheizkraftwerk', cat: 'eco', rank: 4, size: 2, cost: 7000, upkeep: 150, power: 300, co2: 0.35,
+      burn: 20000, noise: [0.18, 5],
+      desc: 'Verbrennt den Müll von 20.000 Menschen zu Strom. Das zählt nicht als Recycling.' },
+    [T.VFARM]: { name: 'Vertikale Farm', cat: 'eco', rank: 4, cost: 2200, upkeep: 35, use: 6, absorb: 14,
+      appeal: [0.06, 3], demand: { com: 6 }, desc: 'Gemüse auf vielen Etagen. Bindet CO₂.' },
+    [T.CAMPUS]: { name: 'Umwelt-Campus', cat: 'eco', rank: 4, size: 2, cost: 6500, upkeep: 160, use: 14,
+      appeal: [0.12, 6], demand: { com: 20 }, trips: 60,
+      desc: 'Forschung für saubere Technik: Industrie stößt ein Viertel weniger aus.' },
+    [T.HYDROGEN]: { name: 'Wasserstoffwerk', cat: 'eco', rank: 5, size: 2, cost: 11000, upkeep: 220, use: 90,
+      desc: 'Bei mindestens 80 % Ökostrom heizt die Industrie mit grünem Wasserstoff: 40 % weniger Ausstoß.' },
 
     [T.POLICE]: { name: 'Polizei', cat: 'service', cost: 600, upkeep: 35, use: 4, radius: 9, cover: 'police',
       desc: 'Senkt die Kriminalität.' },
@@ -129,7 +178,65 @@
     [T.RUBBLE]: { name: 'Trümmer', cost: 0, upkeep: 0 }
   };
 
+  // Städtische Umweltprogramme. Die Reihenfolge steht in Spielständen: nur hinten anfügen
+  const POLICIES = [
+    { id: 'solar', name: 'Solardächer fördern', rank: 2, perHead: 0.03,
+      desc: 'Häuser erzeugen Strom auf dem Dach: 30 % weniger Bedarf aus dem Netz.' },
+    { id: 'green', name: 'Gründächer & Stadtgrün', rank: 2, perHead: 0.025,
+      desc: 'Begrünte Dächer und Straßenbäume: bessere Luft, höherer Bodenwert.' },
+    { id: 'heat', name: 'Wärmepumpen & Dämmung', rank: 3, perHead: 0.03,
+      desc: 'Heizen stößt viel weniger CO₂ aus, mit Ökostrom fast keins. Braucht 15 % mehr Strom.' },
+    { id: 'emobil', name: 'E-Mobilität', rank: 3, perHead: 0.03,
+      desc: 'Elektroautos: viel weniger Abgase. Je sauberer der Strom, desto weniger CO₂. 10 % mehr Strombedarf.' },
+    { id: 'fares', name: 'Günstiger Nahverkehr', rank: 3, perHead: 0.015,
+      desc: 'Mehr Menschen fahren Bus, Rad und Bahn. Die U-Bahn nimmt kaum noch Fahrgeld ein.' },
+    { id: 'rules', name: 'Saubere-Industrie-Auflagen', rank: 3, perHead: 0,
+      desc: 'Industrie wird deutlich sauberer, siedelt sich aber etwas zögerlicher an.' }
+  ];
+
+  const share = (v) => `${Math.floor(v * 100)} %`;
+
+  // Umweltziele: einmal erreicht, gibt es eine Belohnung. Auch hier nur hinten anfügen
+  const GOALS = [
+    { id: 'air', name: 'Saubere Luft', pop: 500, reward: 1500,
+      text: 'Keine Kohle in Betrieb und höchstens 5 % Verschmutzung in den Wohnungen',
+      test: (s) => s.stats.avgPollution <= 0.05 && s.stats.coalUsed < 0.5,
+      now: (s) => `${Math.round(s.stats.avgPollution * 100)} % Dreck${s.stats.coalUsed < 0.5 ? '' : ', Kohle läuft'}` },
+    { id: 'subway', name: 'Die erste U-Bahn-Linie', pop: 0, reward: 3000, text: '3 Stationen in einem Netz',
+      test: (s) => s.stats.longestLine >= 3, now: (s) => `${s.stats.longestLine} Stationen` },
+    { id: 'cycle', name: 'Kreislaufstadt', pop: 2000, reward: 4000, text: '90 % Recycling und alles Abwasser geklärt',
+      test: (s) => s.stats.eco.recycling >= 0.9 && s.stats.eco.water >= 1,
+      now: (s) => `Recycling ${share(s.stats.eco.recycling)}, Abwasser ${share(s.stats.eco.water)}` },
+    { id: 'renew', name: '100 % Ökostrom', pop: 2000, reward: 6000, text: 'Kohle und Gas stehen still',
+      test: (s) => s.stats.eco.renewable >= 0.995 && s.stats.powerSupply >= s.stats.powerDemand,
+      now: (s) => share(s.stats.eco.renewable) },
+    { id: 'mobility', name: 'Verkehrswende', pop: 5000, reward: 8000, text: '35 % der Wege ohne Auto',
+      test: (s) => s.stats.avgTransit >= 0.35, now: (s) => share(s.stats.avgTransit) },
+    { id: 'neutral', name: 'Klimaneutrale Stadt', pop: 5000, reward: 25000,
+      text: 'Wälder und Parks binden so viel CO₂, wie die Stadt ausstößt',
+      test: (s) => s.stats.eco.net <= 0 && s.stats.eco.renewable >= 0.99,
+      now: (s) => `${Math.round(s.stats.eco.net).toLocaleString('de-DE')} t je Monat` }
+  ];
+
+  // Woraus sich der Öko-Index zusammensetzt
+  const ECO_PARTS = [
+    { id: 'climate', name: 'Klima (CO₂ je Einwohner)', weight: 0.3 },
+    { id: 'energy', name: 'Ökostrom', weight: 0.2 },
+    { id: 'air', name: 'Saubere Luft', weight: 0.2 },
+    { id: 'recycling', name: 'Recycling', weight: 0.1 },
+    { id: 'water', name: 'Sauberes Wasser', weight: 0.1 },
+    { id: 'mobility', name: 'Wege ohne Auto', weight: 0.1 }
+  ];
+  const ECO_GRADES = [[85, 'A'], [70, 'B'], [55, 'C'], [40, 'D'], [25, 'E'], [0, 'F']];
+
+  const policyBit = (id) => 1 << POLICIES.findIndex((p) => p.id === id);
+  const hasPolicy = (s, id) => (s.policies & policyBit(id)) !== 0;
+
   const BULLDOZE = 'bulldoze';
+  const UNTUBE = 'untube';
+  const TUBE_WATER_COST = 150;
+  const MAX_TRANSIT = 0.75;
+  const SUBWAY_SPACING = 5;
   const BULLDOZE_COST = 5;
   const BRIDGE_COST = 50;
   const RAIL_BRIDGE_COST = 80;
@@ -161,6 +268,7 @@
   const isRoad = (t) => t === T.ROAD || t === T.AVENUE || t === T.CROSSING;
   const isRail = (t) => t === T.RAIL || t === T.CROSSING;
   const conducts = (t) => t !== T.NONE && t !== T.RUBBLE;
+  const toolOnly = (t) => Boolean(BUILDINGS[t] && BUILDINGS[t].toolOnly);
   const sizeOf = (t) => (BUILDINGS[t] && BUILDINGS[t].size) || 1;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -245,6 +353,10 @@
       disasters: true,
       sandbox: false,
       milestone: 0,
+      policies: 0,     // eingeschaltete Umweltprogramme (Bitmuster)
+      goals: 0,        // erreichte Umweltziele (Bitmuster)
+      grace: 0,        // restliche Monate Schonfrist
+      tube: bytes(),   // U-Bahn-Tunnel unter dem Feld
       terrain: bytes(), type: bytes(), level: bytes(), burning: bytes(), variant: bytes(),
       part: bytes(),   // Lage innerhalb eines großen Gebäudes
       style: bytes(),  // Bauart eines Zonengebäudes: Wohlstand * 8 + Entwurf * 2 + Farbe
@@ -252,10 +364,14 @@
       // abgeleitete Werte
       powered: bytes(), access: bytes(), police: bytes(), fire: bytes(), school: bytes(),
       hospital: bytes(), active: bytes(),
+      line: bytes(),       // Nummer der U-Bahn-Linie unter dem Feld
+      load: floats(),      // Auslastung eines Kraftwerks von 0 bis 1
+      riders: floats(),    // Fahrgäste je U-Bahn-Station
+      charging: floats(),
       pollution: floats(), crime: floats(), value: floats(), leisure: floats(),
       traffic: floats(), congestion: floats(), transit: floats(),
       stats: {},
-      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0 }
+      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0, fees: 0, fares: 0, fund: 0, programs: 0 }
     };
     generateTerrain(s);
     recompute(s);
@@ -285,6 +401,12 @@
     if (!inMap(s, x, y)) return no('Außerhalb der Karte');
     const i = y * s.size + x;
 
+    if (tool === UNTUBE) {
+      if (!s.tube[i]) return no('Hier ist kein Tunnel', [[x, y]]);
+      if (s.type[i] === T.SUBSTATION) return no('Erst die Station abreißen', [[x, y]]);
+      return { ok: true, cost: BULLDOZE_COST, tiles: [[x, y]], anchor: i };
+    }
+
     if (tool === BULLDOZE) {
       const type = s.type[i];
       if (type === T.NONE && s.terrain[i] !== TERRAIN.FOREST) return no('Nichts abzureißen', [[x, y]]);
@@ -301,6 +423,19 @@
     for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) tiles.push([x0 + dx, y0 + dy]);
 
     if (!unlocked(s, tool)) return no(`Erst ab Stufe „${RANK_NAMES[building.rank - 1]}“`, tiles);
+
+    if (tool === T.TUBE) {
+      if (s.tube[i]) return no('Hier ist schon ein Tunnel', tiles);
+      const cost = s.terrain[i] === TERRAIN.WATER ? TUBE_WATER_COST : building.cost;
+      return { ok: true, cost, tiles, anchor: i };
+    }
+    if (tool === T.PLANT) {
+      if (s.burning[i]) return no('Hier brennt es!', tiles);
+      if (s.terrain[i] === TERRAIN.FOREST && s.type[i] === T.NONE) return no('Steht schon Wald', tiles);
+      if (s.terrain[i] === TERRAIN.WATER) return no('Im Wasser wächst kein Wald', tiles);
+      if (s.type[i] !== T.NONE && s.type[i] !== T.RUBBLE) return no('Feld ist belegt – erst abreißen', tiles);
+      return { ok: true, cost: building.cost + (s.type[i] === T.RUBBLE ? CLEAR_COST : 0), tiles, anchor: i };
+    }
 
     let cost = building.cost, becomes = tool;
     for (const [tx, ty] of tiles) {
@@ -325,7 +460,9 @@
       const replaceable = type === T.NONE || type === T.RUBBLE || (isZone(type) && s.level[j] === 0);
       if (!replaceable) return no(n > 1 ? `Braucht ${n} × ${n} freie Felder` : 'Feld ist belegt – erst abreißen', tiles);
 
-      if (terrain === TERRAIN.WATER) {
+      if (building.onWater) {
+        if (terrain !== TERRAIN.WATER || type !== T.NONE) return no('Gehört ganz ins Wasser', tiles);
+      } else if (terrain === TERRAIN.WATER) {
         if (tool === T.ROAD) cost = BRIDGE_COST;
         else if (tool === T.AVENUE) cost = BRIDGE_COST + building.cost;
         else if (tool === T.RAIL) cost = RAIL_BRIDGE_COST;
@@ -339,6 +476,8 @@
     if (building.needsRoad && !borders(s, x0, y0, n, (j) => isRoad(s.type[j]))) {
       return no('Muss direkt an einer Straße stehen', tiles);
     }
+    // Die Station bringt ihren Tunnelabschnitt mit
+    if (tool === T.SUBSTATION && !s.tube[y * s.size + x]) cost += BUILDINGS[T.TUBE].cost;
     return { ok: true, cost, tiles, becomes, anchor: y0 * s.size + x0 };
   }
 
@@ -363,6 +502,13 @@
       s.money -= check.cost;
       spent += check.cost;
       built++;
+      if (tool === T.TUBE || tool === UNTUBE) { s.tube[check.anchor] = tool === T.TUBE ? 1 : 0; continue; }
+      if (tool === T.PLANT) {
+        clearTile(s, check.anchor, T.NONE);
+        s.terrain[check.anchor] = TERRAIN.FOREST;
+        continue;
+      }
+      if (tool === T.SUBSTATION) s.tube[check.anchor] = 1;
       const n = tool === BULLDOZE ? 0 : sizeOf(tool);
       check.tiles.forEach(([tx, ty], k) => {
         const j = ty * s.size + tx;
@@ -416,9 +562,16 @@
     return out;
   }
 
+  // Wie viel Strom eine Zone aus dem Netz zieht, hängt von den Programmen ab
+  const zoneFactor = (s) => (hasPolicy(s, 'heat') ? 1.15 : 1) * (hasPolicy(s, 'emobil') ? 1.1 : 1);
+  const ROOF_SHARE = 0.3;
+  // Städte aus früheren Spielfassungen bekommen Zeit, Umweltanlagen nachzurüsten
+  const GRACE_MONTHS = 36;
+  const ecoWeight = (s) => 1 - s.grace / GRACE_MONTHS;
+
   function powerUse(s, i) {
     const type = s.type[i];
-    if (isZone(type)) return 1 + s.level[i];
+    if (isZone(type)) return (1 + s.level[i]) * zoneFactor(s) * (hasPolicy(s, 'solar') ? 1 - ROOF_SHARE : 1);
     return s.part[i] ? 0 : (BUILDINGS[type] && BUILDINGS[type].use) || 0;
   }
 
@@ -428,6 +581,8 @@
   // Jedes Netz wird von seinen Kraftwerken aus versorgt, bis die Leistung erschöpft ist.
   function computePower(s) {
     s.powered.fill(0);
+    s.load.fill(0);
+    let used = 0, clean = 0, dirty = 0, coal = 0, roofs = 0;
     const seen = new Uint8Array(s.type.length);
     let supply = 0, demand = 0, idlePlants = 0;
     for (let i = 0; i < s.type.length; i++) demand += powerUse(s, i);
@@ -443,7 +598,14 @@
         }
       }
       const plants = net.filter((i) => powerOutput(s, i));
-      let capacity = plants.reduce((sum, i) => sum + powerOutput(s, i), 0);
+      const capacityOf = (list) => list.reduce((sum, i) => sum + powerOutput(s, i), 0);
+      // Speicher holen aus Wind und Sonne bis zu 30 % mehr heraus
+      const stores = net.filter((i) => s.type[i] === T.STORAGE && !s.burning[i]);
+      const windy = capacityOf(plants.filter((i) => BUILDINGS[s.type[i]].volatile));
+      const stored = Math.min(stores.length * BUILDINGS[T.STORAGE].storage, windy * 0.3);
+      for (const i of stores) s.load[i] = windy ? stored / (stores.length * BUILDINGS[T.STORAGE].storage) : 0;
+      let capacity = capacityOf(plants) + stored;
+      const total = capacity;
       supply += capacity;
       if (!net.some((i) => powerUse(s, i) > 0)) idlePlants += plants.length;
 
@@ -453,17 +615,48 @@
       for (let h = 0; h < queue.length; h++) {
         const i = queue[h];
         const use = powerUse(s, i);
-        if (use <= capacity) { capacity -= use; s.powered[i] = 1; }
+        if (use <= capacity) {
+          capacity -= use;
+          s.powered[i] = 1;
+          if (isZone(s.type[i]) && hasPolicy(s, 'solar')) roofs += (1 + s.level[i]) * zoneFactor(s) * ROOF_SHARE;
+        }
         for (const j of powerNeighbors(s, i)) {
           if (!done.has(j) && conducts(s.type[j]) && !s.burning[j]) { done.add(j); queue.push(j); }
         }
       }
+
+      // Abgerufen wird in der Reihenfolge des Ausstoßes: erst sauber, zuletzt Kohle
+      let open = total - capacity;
+      used += open;
+      const fromStore = Math.min(open, stored);
+      open -= fromStore;
+      clean += fromStore;
+      const groups = new Map();
+      for (const i of plants) {
+        const co2 = BUILDINGS[s.type[i]].co2;
+        if (!groups.has(co2)) groups.set(co2, []);
+        groups.get(co2).push(i);
+      }
+      for (const co2 of [...groups.keys()].sort((a, b) => a - b)) {
+        const list = groups.get(co2), available = capacityOf(list);
+        const taken = Math.min(open, available);
+        open -= taken;
+        if (co2 <= 0.1) clean += taken;
+        if (co2 >= 1) coal += taken;
+        dirty += taken * co2;
+        for (const i of list) s.load[i] = taken / available;
+      }
     }
     // Große Gebäude gelten als Ganzes: es zählt, ob die Ecke mit dem Verbrauch versorgt ist
     for (let i = 0; i < s.type.length; i++) if (s.part[i]) s.powered[i] = s.powered[anchorOf(s, i)];
-    s.stats.powerSupply = supply;
-    s.stats.powerDemand = demand;
+    s.stats.powerSupply = Math.round(supply);
+    s.stats.powerDemand = Math.round(demand);
     s.stats.idlePlants = idlePlants;
+    s.stats.powerUsed = used + roofs;
+    s.stats.powerClean = clean + roofs;
+    s.stats.powerDirt = dirty;
+    s.stats.coalUsed = coal;
+    s.stats.renewable = used + roofs > 0 ? (clean + roofs) / (used + roofs) : 1;
   }
 
   // Ein Bahnhof arbeitet, wenn seine Gleise einen anderen Bahnhof oder den Kartenrand erreichen
@@ -501,6 +694,68 @@
     return linked;
   }
 
+  /*
+   * Zusammenhängende Tunnel bilden eine Linie. Eine Station fährt, wenn auf ihrer Linie eine
+   * zweite Station mit Strom mindestens SUBWAY_SPACING Felder entfernt liegt.
+   * Liefert je fahrender Station, wie stark sie den Verkehr entlastet.
+   */
+  function subwayNetworks(s) {
+    const n = s.size;
+    s.line.fill(0);
+    const seen = new Uint8Array(s.type.length);
+    const running = new Map();
+    let number = 0, longest = 0;
+    for (let start = 0; start < s.type.length; start++) {
+      if (!s.tube[start] || seen[start]) continue;
+      const net = [start];
+      seen[start] = 1;
+      for (let h = 0; h < net.length; h++) {
+        for (const j of neighbors(s, net[h])) {
+          if (s.tube[j] && !seen[j]) { seen[j] = 1; net.push(j); }
+        }
+      }
+      const stations = net.filter((i) => s.type[i] === T.SUBSTATION);
+      if (stations.length) {
+        number = (number % 250) + 1;
+        for (const i of net) s.line[i] = number;
+      }
+      const ready = stations.filter((i) => s.powered[i] && !s.burning[i]);
+      const apart = (a, b) => Math.abs((a % n) - (b % n)) + Math.abs(((a / n) | 0) - ((b / n) | 0));
+      const working = ready.filter((a) => ready.some((b) => apart(a, b) >= SUBWAY_SPACING));
+      // Je mehr Ziele eine Linie verbindet, desto nützlicher ist jede Station
+      const strength = Math.min(0.5, BUILDINGS[T.SUBSTATION].transit[0] + 0.04 * (working.length - 2));
+      for (const i of working) running.set(i, strength);
+      longest = Math.max(longest, working.length);
+    }
+    s.stats.lines = number;
+    s.stats.longestLine = longest;
+    s.stats.subwayStations = running.size;
+    return running;
+  }
+
+  // Jeder Haushalt und Arbeitsplatz im Einzugsgebiet fährt von der nächsten Station ab
+  function countRiders(s, running) {
+    s.riders.fill(0);
+    if (!running.size) return 0;
+    const n = s.size, reach = BUILDINGS[T.SUBSTATION].transit[1];
+    let total = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      const type = s.type[i], level = s.level[i];
+      if (!isZone(type) || !level) continue;
+      let nearest = -1, best = reach + 0.5;
+      for (const a of running.keys()) {
+        const d = Math.hypot((a % n) - (i % n), ((a / n) | 0) - ((i / n) | 0));
+        if (d <= best) { best = d; nearest = a; }
+      }
+      if (nearest < 0) continue;
+      const people = type === T.RES ? RES_POP[level] * 0.35 : (type === T.COM ? COM_JOBS : IND_JOBS)[level] * 0.15;
+      const count = people * (running.get(nearest) / 0.4) * (hasPolicy(s, 'fares') ? 1.5 : 1);
+      s.riders[nearest] += count;
+      total += count;
+    }
+    return total;
+  }
+
   function computeMaps(s) {
     const n = s.size, len = n * n;
     const appeal = new Float32Array(len);
@@ -508,16 +763,55 @@
     const woodBonus = new Float32Array(len);
     const density = new Float32Array(len);
     const trips = new Float32Array(len);
-    const bus = new Float32Array(len);
-    const rail = new Float32Array(len);
+    const modes = {};
+    for (const mode of ['bus', 'rail', 'bike', 'subway']) modes[mode] = new Float32Array(len);
     const avenue = new Uint8Array(len);
     for (const key of ['access', 'police', 'fire', 'school', 'hospital', 'active']) s[key].fill(0);
-    for (const key of ['pollution', 'leisure', 'traffic', 'congestion', 'transit']) s[key].fill(0);
+    for (const key of ['pollution', 'leisure', 'traffic', 'congestion', 'transit', 'charging']) s[key].fill(0);
 
     const linked = connectedStations(s);
+    const subway = subwayNetworks(s);
     const demand = { com: 0, ind: 0 };
-    let stations = 0, university = false, residents = 0;
-    for (let i = 0; i < len; i++) if (s.type[i] === T.RES) residents += RES_POP[s.level[i]];
+    let stations = 0, university = false, campus = false, hydrogen = false, residents = 0, workers = 0;
+    for (let i = 0; i < len; i++) {
+      if (s.type[i] === T.RES) residents += RES_POP[s.level[i]];
+      else if (s.type[i] === T.COM) workers += COM_JOBS[s.level[i]];
+      else if (s.type[i] === T.IND) workers += IND_JOBS[s.level[i]];
+    }
+
+    // Müll und Abwasser: erst eine wachsende Stadt bekommt damit Probleme
+    const capacity = { sewage: 0, recycle: 0, burn: 0, absorb: 0 };
+    for (let i = 0; i < len; i++) {
+      const b = BUILDINGS[s.type[i]];
+      if (!b || s.part[i] || s.burning[i] || (b.use && !s.powered[i])) continue;
+      for (const key in capacity) capacity[key] += b[key] || 0;
+    }
+    const load = residents + workers * 0.5;
+    const pressure = clamp((load - 600) / 2400, 0, 1);
+    const covered = (v) => (load > 0 ? Math.min(1, v / load) : 1);
+    const handled = covered(capacity.recycle + capacity.burn);
+    s.stats.sewageCover = covered(capacity.sewage);
+    s.stats.recycleShare = covered(capacity.recycle);
+    // `…Need` zeigt den Mangel sofort an, `…Problem` ist, was sich schon auswirkt
+    s.stats.wasteNeed = (1 - handled) * pressure;
+    s.stats.waterNeed = (1 - s.stats.sewageCover) * pressure;
+    s.stats.wasteProblem = s.stats.wasteNeed * ecoWeight(s);
+    s.stats.waterProblem = s.stats.waterNeed * ecoWeight(s);
+    s.stats.farmAbsorb = capacity.absorb;
+    // So viele Menschen werden tatsächlich versorgt – sie zahlen Gebühren
+    s.stats.sewageServed = Math.min(load, capacity.sewage);
+    s.stats.recycleServed = Math.min(load, capacity.recycle);
+
+    // Wie sauber arbeitet die Industrie?
+    for (let i = 0; i < len; i++) {
+      const type = s.type[i];
+      if ((type !== T.CAMPUS && type !== T.HYDROGEN) || s.part[i] || s.burning[i] || !s.powered[i]) continue;
+      if (type === T.CAMPUS) campus = true;
+      else if (s.stats.renewable >= 0.8) hydrogen = true;
+    }
+    const industryAir = (hasPolicy(s, 'rules') ? 0.55 : 1) * (campus ? 0.75 : 1) * (hydrogen ? 0.6 : 1);
+    s.stats.industryFactor = industryAir;
+    const greenRoofs = hasPolicy(s, 'green');
 
     for (let i = 0; i < len; i++) {
       const x = i % n, y = (i / n) | 0, type = s.type[i], level = s.level[i];
@@ -547,12 +841,13 @@
 
       if (isZone(type)) {
         if (!level) continue;
+        if (greenRoofs) forRadius(s, x, y, 2, (j, d) => { s.pollution[j] -= 0.0025 * level * (1 - d / 3); });
         forRadius(s, x, y, 3, (j) => { density[j] += level; });
         const traffic = type === T.RES ? RES_POP[level] : type === T.COM ? COM_JOBS[level] * 1.5 : IND_JOBS[level];
         forRadius(s, x, y, 4, (j) => { trips[j] += traffic; });
         // Hightech-Industrie (Stufe 5) ist fast sauber
         if (type === T.IND) {
-          const dirt = level === 5 ? 0.012 : 0.04 * level;
+          const dirt = (level === 5 ? 0.012 : 0.04 * level) * industryAir;
           forRadius(s, x, y, 4, (j, d) => { s.pollution[j] += dirt * (1 - d / 5); });
         }
         continue;
@@ -567,14 +862,27 @@
         forRadius(s, cx, cy, r, (j, d) => apply(j, effect[0], 1 - d / (r + 1), d));
       };
 
-      if (type === T.COAL) forRadius(s, x, y, 8, (j, d) => { s.pollution[j] += 0.95 * (1 - d / 9); });
+      // Ein Kohlekraftwerk in Bereitschaft qualmt viel weniger als unter Volllast
+      if (type === T.COAL) {
+        const dirt = 0.95 * (0.35 + 0.65 * s.load[i]);
+        forRadius(s, x, y, 8, (j, d) => { s.pollution[j] += dirt * (1 - d / 9); });
+      }
 
       // Alles mit Stromverbrauch wirkt nur, wenn es versorgt ist
-      const running = !s.burning[i] && (!b.use || s.powered[i] === 1) && (type !== T.STATION || linked.has(i));
+      const running = !s.burning[i] && (!b.use || s.powered[i] === 1) && (type !== T.STATION || linked.has(i)) &&
+        (type !== T.SUBSTATION || subway.has(i));
       if (!running) continue;
       for (const j of footprint(s, i)) s.active[j] = 1;
 
-      if (b.noise) spread(b.noise, (j, strength, falloff) => { s.pollution[j] += strength * falloff; });
+      if (b.noise) {
+        const idle = b.co2 !== undefined ? 0.35 + 0.65 * s.load[i] : 1;
+        spread(b.noise, (j, strength, falloff) => { s.pollution[j] += strength * falloff * idle; });
+      }
+      if (b.charging) {
+        spread(b.charging, (j, strength, falloff) => {
+          s.charging[j] = Math.max(s.charging[j], strength * Math.min(1, falloff * 3));
+        });
+      }
       if (b.leisure) {
         // Freizeit wirkt im ganzen Umkreis, erst am Rand wird sie schwächer
         spread(b.leisure, (j, strength, falloff) => { s.leisure[j] += strength * Math.min(1, falloff * 2.5); });
@@ -582,8 +890,9 @@
       if (b.appeal) spread(b.appeal, (j, strength, falloff) => { appeal[j] += strength * falloff; });
       if (b.transit) {
         // Mehrere Haltestellen derselben Art helfen nicht doppelt: es zählt die beste
-        const best = type === T.BUS ? bus : rail;
-        spread(b.transit, (j, strength, falloff) => {
+        const best = modes[b.mode];
+        const effect = type === T.SUBSTATION ? [subway.get(i), b.transit[1]] : b.transit;
+        spread(effect, (j, strength, falloff) => {
           best[j] = Math.max(best[j], strength * Math.min(1, falloff * 3));
         });
       }
@@ -605,8 +914,11 @@
 
     // Verkehr: Fahrten aus der Umgebung verteilen sich auf die Straßen
     const crowd = 1 + residents / 30000;
+    const cheap = hasPolicy(s, 'fares') ? 1.25 : 1;
+    const electric = hasPolicy(s, 'emobil');
+    let carTrips = 0;
     for (let i = 0; i < len; i++) {
-      s.transit[i] = Math.min(0.65, bus[i] + rail[i]);
+      s.transit[i] = Math.min(MAX_TRANSIT, (modes.bus[i] + modes.rail[i] + modes.bike[i] + modes.subway[i]) * cheap);
       s.leisure[i] = Math.min(1, s.leisure[i]);
       const type = s.type[i];
       if (!isRoad(type)) continue;
@@ -614,11 +926,20 @@
       if (type !== T.AVENUE && avenue[i]) load *= 0.7;
       s.traffic[i] = load;
     }
+    // Autofahrten der Zonen: Grundlage für die CO₂-Bilanz
+    for (let i = 0; i < len; i++) {
+      const type = s.type[i], level = s.level[i];
+      if (!isZone(type) || !level) continue;
+      const own = type === T.RES ? RES_POP[level] : type === T.COM ? COM_JOBS[level] * 1.5 : IND_JOBS[level];
+      carTrips += own * (1 - s.transit[i]) * (1 - s.charging[i] * 0.5);
+    }
+    s.stats.carTrips = carTrips;
     for (let i = 0; i < len; i++) {
       const jam = s.traffic[i] - 1;
       if (jam <= 0) continue;
       forRadius(s, i % n, (i / n) | 0, 2, (j) => { if (jam > s.congestion[j]) s.congestion[j] = jam; });
-      forRadius(s, i % n, (i / n) | 0, 1, (j) => { s.pollution[j] += Math.min(0.1, jam * 0.07) / 3; });
+      const fumes = (Math.min(0.1, jam * 0.07) / 3) * (electric ? 0.35 : 1) * (1 - s.charging[i] * 0.5);
+      forRadius(s, i % n, (i / n) | 0, 1, (j) => { s.pollution[j] += fumes; });
     }
 
     for (let i = 0; i < len; i++) {
@@ -627,7 +948,9 @@
       s.crime[i] = s.police[i] ? crime * 0.2 : crime;
       s.value[i] = clamp(
         0.33 +
-        Math.min(0.25, waterBonus[i]) +
+        // Am verschmutzten Wasser wohnt niemand gern
+        Math.min(0.25, waterBonus[i]) * (1 - 0.6 * s.stats.waterProblem) +
+        (greenRoofs && isZone(s.type[i]) ? 0.04 : 0) +
         Math.min(0.4, appeal[i]) +
         Math.min(0.12, woodBonus[i]) +
         (s.school[i] ? 0.08 : 0) +
@@ -642,11 +965,13 @@
     s.stats.boostCom = demand.com;
     s.stats.boostInd = demand.ind;
     s.stats.university = university;
+    s.stats.hydrogen = hydrogen;
+    s.stats.riders = Math.round(countRiders(s, subway));
   }
 
   function countCity(s) {
     let pop = 0, comJobs = 0, indJobs = 0, zones = 0, dark = 0, noRoad = 0;
-    const sum = { homes: 0, pollution: 0, crime: 0, school: 0, hospital: 0, value: 0, leisure: 0, jam: 0 };
+    const sum = { homes: 0, pollution: 0, crime: 0, school: 0, hospital: 0, value: 0, leisure: 0, jam: 0, transit: 0 };
     for (let i = 0; i < s.type.length; i++) {
       const type = s.type[i], level = s.level[i];
       if (isZone(type)) {
@@ -665,6 +990,7 @@
           sum.value += s.value[i];
           sum.leisure += s.leisure[i];
           sum.jam += Math.min(1, s.congestion[i]);
+          sum.transit += s.transit[i];
         }
       } else if (type === T.COM) comJobs += COM_JOBS[level];
       else if (type === T.IND) indJobs += IND_JOBS[level];
@@ -679,8 +1005,14 @@
     st.avgValue = avg('value', 0.4);
     st.avgLeisure = avg('leisure');
     st.avgJam = avg('jam');
+    st.avgTransit = avg('transit');
+    computeEco(s);
     st.happiness = Math.round(clamp(
       49 +
+      // Eine saubere Stadt macht zufrieden, Müll und Abwasser nicht
+      (st.pop >= 100 ? (st.eco.score - 50) * 0.12 * ecoWeight(s) : 0) -
+      st.wasteProblem * 7 -
+      st.waterProblem * 6 +
       st.schoolShare * 7 +
       st.hospitalShare * 7 +
       st.avgLeisure * 14 +
@@ -700,13 +1032,59 @@
     const workers = st.pop * 0.5;
     const jobs = st.comJobs + st.indJobs;
     const taxEffect = -(s.tax - 9) * 0.09;
-    const mood = (st.happiness - 55) / 150;
+    // In eine saubere Stadt ziehen die Leute lieber
+    const mood = (st.happiness - 55) / 150 + (st.pop >= 100 ? ((st.eco.score - 50) / 500) * ecoWeight(s) : 0);
 
     const need = (target, have) => clamp((target - have) / (20 + have * 0.15), -1, 1);
 
     st.demandRes = clamp(need(jobs + 35, workers) + taxEffect + mood, -1, 1);
     st.demandCom = clamp(need(st.pop * 0.23 + 4 + (st.boostCom || 0), st.comJobs) + taxEffect, -1, 1);
-    st.demandInd = clamp(need(workers * 0.62 + 24 + (st.boostInd || 0), st.indJobs) + taxEffect, -1, 1);
+    st.demandInd = clamp(need(workers * 0.62 + 24 + (st.boostInd || 0), st.indJobs) + taxEffect -
+      (hasPolicy(s, 'rules') ? 0.12 : 0), -1, 1);
+  }
+
+  /* ---------- Umwelt ---------- */
+  // CO₂ je Monat nach Quellen, Senken und daraus der Öko-Index von 0 bis 100
+  function computeEco(s) {
+    const st = s.stats;
+    let industry = 0, forest = 0, parks = 0, greens = 0, special = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      const type = s.type[i], level = s.level[i];
+      if (type === T.NONE) { if (s.terrain[i] === TERRAIN.FOREST && !s.burning[i]) forest += 0.7; }
+      else if (type === T.PARK) parks += 0.6;
+      else if (type === T.CITYPARK) parks += 0.6;
+      else if (type === T.PLAYGROUND || type === T.ZOO) parks += 0.25;
+      else if (type === T.IND) industry += IND_JOBS[level] * (level === 5 ? 0.02 : 0.09);
+      else if (type === T.AIRPORT && !s.part[i] && s.active[i]) special += 120;
+      else if (type === T.HARBOR && !s.part[i] && s.active[i]) special += 40;
+      if (isZone(type) && level && hasPolicy(s, 'green')) greens += 0.12;
+    }
+    const sources = {
+      power: st.powerDirt * 0.5,
+      // Wärmepumpen und E-Autos sind umso klimafreundlicher, je sauberer der Strom ist
+      heating: (st.pop * 0.04 + (st.comJobs + st.indJobs) * 0.02) * (hasPolicy(s, 'heat') ? 0.55 - 0.4 * st.renewable : 1),
+      traffic: st.carTrips * 0.03 * (hasPolicy(s, 'emobil') ? 0.6 - 0.4 * st.renewable : 1),
+      industry: industry * st.industryFactor + special
+    };
+    const sinks = { forest, parks: parks + greens + (st.farmAbsorb || 0) };
+    const emitted = sources.power + sources.heating + sources.traffic + sources.industry;
+    const net = emitted - sinks.forest - sinks.parks;
+    const perHead = Math.max(0, net) / Math.max(st.pop, 1000);
+
+    const parts = {
+      climate: 1 - clamp(perHead / 0.18, 0, 1),
+      energy: st.renewable,
+      air: 1 - clamp(st.avgPollution / 0.2, 0, 1),
+      recycling: st.wasteNeed || st.pop >= 600 ? st.recycleShare : 1,
+      water: st.waterNeed || st.pop >= 600 ? st.sewageCover : 1,
+      mobility: st.pop < 600 ? 1 : clamp((st.avgTransit + (hasPolicy(s, 'emobil') ? 0.12 : 0)) / 0.45, 0, 1)
+    };
+    const score = Math.round(100 * ECO_PARTS.reduce((sum, p) => sum + parts[p.id] * p.weight, 0));
+    st.eco = {
+      sources, sinks, emitted, net, parts, score,
+      grade: ECO_GRADES.find(([from]) => score >= from)[1],
+      renewable: st.renewable, recycling: st.recycleShare, water: st.sewageCover
+    };
   }
 
   function recompute(s) {
@@ -855,11 +1233,47 @@
       upkeep += b.upkeep;
       if (b.tickets && s.active[i]) tickets += Math.min(b.tickets[1], st.pop * b.tickets[0]);
     }
+    for (let i = 0; i < s.type.length; i++) if (s.tube[i]) upkeep += BUILDINGS[T.TUBE].upkeep;
     const admin = Math.max(0, st.pop - 1000) * 0.2;
+    const fares = (st.riders || 0) * 0.1 * (hasPolicy(s, 'fares') ? 0.2 : 1);
+    const fees = (st.sewageServed || 0) * 0.015 + (st.recycleServed || 0) * 0.012;
+    // Der Klimafonds belohnt saubere Städte
+    const fund = st.pop >= 500 ? st.pop * Math.max(0, st.eco.score - 60) * 0.0025 : 0;
+    const programs = POLICIES.reduce((sum, p) => sum + (hasPolicy(s, p.id) ? policyCost(s, p) : 0), 0);
     return {
-      income: Math.round(taxes + tickets), upkeep: Math.round(upkeep + admin),
-      tickets: Math.round(tickets), admin: Math.round(admin)
+      income: Math.round(taxes + tickets + fares + fees + fund), upkeep: Math.round(upkeep + admin + programs),
+      tickets: Math.round(tickets), admin: Math.round(admin), fees: Math.round(fees),
+      fares: Math.round(fares), fund: Math.round(fund), programs: Math.round(programs)
     };
+  }
+
+  // Programme kosten je Einwohner und Arbeitsplatz, mindestens aber eine Grundgebühr
+  function policyCost(s, policy) {
+    if (!policy.perHead) return 0;
+    const people = s.stats.pop + (s.stats.comJobs + s.stats.indJobs) * 0.5;
+    return Math.round(Math.max(8, people * policy.perHead));
+  }
+
+  function setPolicy(s, id, on) {
+    const policy = POLICIES.find((p) => p.id === id);
+    if (!policy || (on && !s.sandbox && rank(s) < policy.rank)) return false;
+    s.policies = on ? s.policies | policyBit(id) : s.policies & ~policyBit(id);
+    recompute(s);
+    return true;
+  }
+
+  const goalReached = (s, id) => (s.goals & (1 << GOALS.findIndex((g) => g.id === id))) !== 0;
+
+  function checkGoals(s, events) {
+    GOALS.forEach((goal, k) => {
+      if (s.goals & (1 << k) || s.stats.pop < Math.max(goal.pop, 100) || !goal.test(s)) return;
+      s.goals |= 1 << k;
+      s.money += goal.reward;
+      events.push({
+        kind: 'goal', goal: goal.id,
+        text: `Umweltziel erreicht: ${goal.name}! Prämie: ${goal.reward.toLocaleString('de-DE')} €`
+      });
+    });
   }
 
   // Was wird mit dieser Stadtstufe neu freigeschaltet?
@@ -869,6 +1283,7 @@
   function tick(s) {
     const events = [];
     s.month++;
+    if (s.grace) s.grace--;
     for (let i = 0; i < s.work.length; i++) if (s.work[i]) s.work[i]--;
     recompute(s);
     growZones(s);
@@ -890,6 +1305,7 @@
         text: `Neue Stadtstufe: ${m.name}! Förderung: ${m.bonus.toLocaleString('de-DE')} €`
       });
     }
+    checkGoals(s, events);
     return events;
   }
 
@@ -911,7 +1327,24 @@
         return 'Ein Bahnhof hat keine Verbindung: Lege Gleise zu einem zweiten Bahnhof oder zum Kartenrand.';
       }
     }
+    const soon = s.grace ? ` Schonfrist: noch ${s.grace} Monate.` : '';
+    if (st.waterNeed > 0.25) {
+      return unlocked(s, T.SEWAGE) ? `Die Gewässer verschmutzen: Baue eine Kläranlage (Menü „Umwelt“).${soon}`
+        : `Die Gewässer verschmutzen.${soon}`;
+    }
+    if (st.wasteNeed > 0.25) {
+      return unlocked(s, T.RECYCLING) ? `Der Müll stapelt sich: Baue einen Recyclinghof (Menü „Umwelt“).${soon}`
+        : `Der Müll stapelt sich.${soon}`;
+    }
     if (st.avgPollution > 0.2) return 'Die Bewohner klagen über Dreck. Halte Industrie und Kohle fern von Wohnungen, Parks helfen.';
+    if (st.pop > 300 && st.eco.sources.power > 0 && st.renewable < 0.5) {
+      return 'Dein Strom ist schmutzig. Wind, Sonne und Wasserkraft werden zuerst genutzt, dann ruht die Kohle.';
+    }
+    for (let i = 0; i < s.type.length; i++) {
+      if (s.type[i] === T.SUBSTATION && !s.active[i] && s.powered[i]) {
+        return `Eine U-Bahn-Station fährt nicht: Verbinde sie per Tunnel mit einer zweiten, mindestens ${SUBWAY_SPACING} Felder entfernt.`;
+      }
+    }
     if (st.avgJam > 0.12) {
       return unlocked(s, T.BUS)
         ? 'Stau! Bushaltestellen, Alleen und Bahnhöfe entlasten die Straßen (Ansicht „Verkehr“).'
@@ -923,6 +1356,7 @@
     if (rank(s) >= 4 && st.hospitalShare < 0.4) return 'Ein Krankenhaus erlaubt die höchste Wohnstufe.';
     if (s.disasters && st.pop > 200 && !has(T.FIRE)) return 'Ohne Feuerwehr kann ein Brand viel zerstören.';
     if (s.tax > 12) return 'Hohe Steuern schrecken Zuzügler ab.';
+    if (st.pop > 1000 && st.eco.score < 55) return 'Dein Öko-Index ist niedrig. Der Knopf „Umwelt“ oben zeigt, wo es hakt.';
     if (st.demandRes > 0.4) return 'Wohnraum ist gefragt.';
     if (st.demandInd > 0.4) return 'Die Industrie sucht Flächen.';
     if (st.demandCom > 0.4) return 'Geschäfte würden sich gern ansiedeln.';
@@ -931,7 +1365,8 @@
 
   /* ---------- Speichern ---------- */
   const ARRAYS_V1 = ['terrain', 'type', 'level', 'burning', 'variant'];
-  const ARRAYS = [...ARRAYS_V1, 'part', 'style', 'work'];
+  const ARRAYS_V2 = [...ARRAYS_V1, 'part', 'style', 'work'];
+  const ARRAYS = [...ARRAYS_V2, 'tube'];
 
   // Gleiche Werte hintereinander werden zusammengefasst ("0*500"), damit der Stand klein bleibt
   function pack(values) {
@@ -961,8 +1396,9 @@
 
   function serialize(s) {
     const out = {
-      version: 2, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
-      month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget
+      version: 3, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
+      month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget,
+      policies: s.policies, goals: s.goals, grace: s.grace
     };
     for (const key of ARRAYS) out[key] = pack(s[key]);
     return JSON.stringify(out);
@@ -977,6 +1413,7 @@
       if (dx >= n || dy >= n || i % s.size < dx || ((i / s.size) | 0) < dy) broken();
       const a = anchorOf(s, i);
       if (s.type[a] !== s.type[i] || s.part[a] !== 0) broken();
+      if (toolOnly(s.type[i]) || (s.type[i] === T.SUBSTATION && !s.tube[i])) broken();
       if (n > 1 && !s.part[i]) {
         if (i % s.size + n > s.size || ((i / s.size) | 0) + n > s.size) broken();
         footprint(s, i).forEach((j, k) => {
@@ -988,16 +1425,26 @@
 
   function deserialize(json) {
     const d = JSON.parse(json);
-    if (!d || (d.version !== 1 && d.version !== 2) || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
+    if (!d || ![1, 2, 3].includes(d.version) || d.size !== SIZE) throw new Error('Unbekannter Spielstand');
     const s = create(d.seed, d.size);
     const old = d.version === 1;
+    const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : ARRAYS;
     // Spielstände kommen auch aus dem Netz: unbekannte Werte würden das Spiel abstürzen lassen
     const limits = {
-      terrain: 2, type: old ? T.RUBBLE : LAST_TYPE, level: old ? 3 : MAX_LEVEL,
-      burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS
+      terrain: 2, type: old ? T.RUBBLE : d.version === 2 ? LAST_TYPE_V2 : LAST_TYPE, level: old ? 3 : MAX_LEVEL,
+      burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS, tube: 1
     };
-    for (const key of old ? ARRAYS_V1 : ARRAYS) unpack(d[key], s[key], limits[key]);
+    for (const key of arrays) unpack(d[key], s[key], limits[key]);
     checkFootprints(s);
+    if (d.version === 3) {
+      const ranges = [['policies', 1 << POLICIES.length], ['goals', 1 << GOALS.length], ['grace', GRACE_MONTHS + 1]];
+      for (const [key, end] of ranges) {
+        if (!Number.isInteger(d[key]) || d[key] < 0 || d[key] >= end) throw new Error('Spielstand ist beschädigt');
+        s[key] = d[key];
+      }
+    } else {
+      s.grace = GRACE_MONTHS;
+    }
 
     for (const key of ['rng', 'money', 'tax', 'month', 'milestone']) {
       if (!Number.isFinite(d[key])) throw new Error('Spielstand ist beschädigt');
@@ -1008,7 +1455,8 @@
     s.disasters = d.disasters === true;
     s.sandbox = d.sandbox === true;
     const budget = d.budget || {};
-    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin'].map((k) => [k, Number(budget[k]) || 0]));
+    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs']
+      .map((k) => [k, Number(budget[k]) || 0]));
 
     // Früher gab es 3 Ausbaustufen: auf die jetzigen 5 übertragen
     if (old) s.level.forEach((level, i) => { s.level[i] = [0, 1, 3, 4][level]; });
@@ -1024,8 +1472,10 @@
   const Sim = {
     SIZE, TERRAIN, T, BUILDINGS, CATEGORIES, BULLDOZE, BULLDOZE_COST, BRIDGE_COST, MAX_LEVEL,
     RES_POP, COM_JOBS, IND_JOBS, MILESTONES, RANK_NAMES, LEVEL_RANK,
+    UNTUBE, POLICIES, GOALS, ECO_PARTS, SUBWAY_SPACING, GRACE_MONTHS,
     isZone, isRoad, isRail, sizeOf, anchorOf, footprint, rank, unlocked, newAt, requirements,
-    create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite
+    create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite,
+    hasPolicy, setPolicy, policyCost, goalReached
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Sim;

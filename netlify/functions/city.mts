@@ -27,6 +27,7 @@ const WRITE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
 const TILE_ARRAYS: Record<number, string[]> = {
   1: ["terrain", "type", "level", "burning", "variant"],
   2: ["terrain", "type", "level", "burning", "variant", "part", "style", "work"],
+  3: ["terrain", "type", "level", "burning", "variant", "part", "style", "work", "tube"],
 }
 
 const json = (body: unknown, status = 200) =>

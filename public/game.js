@@ -7,20 +7,24 @@
   const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
   const CATEGORY_COLORS = {
-    zone: '#43c25b', traffic: '#8d8f96', utility: '#e8c13a', service: '#4a7fd8', leisure: '#8fd864', fun: '#d862bd'
+    zone: '#43c25b', traffic: '#8d8f96', subway: '#2f8ff0', utility: '#e8c13a', eco: '#2fc29a',
+    service: '#4a7fd8', leisure: '#8fd864', fun: '#d862bd'
   };
   // Reihenfolge im Menü
   const MENU = {
     zone: [T.RES, T.COM, T.IND],
-    traffic: [T.ROAD, T.AVENUE, T.BUS, T.RAIL, T.STATION, T.HARBOR, T.AIRPORT],
-    utility: [T.WIND, T.COAL, T.SOLAR, T.GAS],
+    traffic: [T.ROAD, T.AVENUE, T.BUS, T.BIKE, T.ECHARGE, T.RAIL, T.STATION, T.HARBOR, T.AIRPORT],
+    subway: [T.SUBSTATION, T.TUBE, Sim.UNTUBE],
+    utility: [T.WIND, T.SOLAR, T.HYDRO, T.OFFSHORE, T.BIOGAS, T.STORAGE, T.GEOTHERMAL, T.COAL, T.GAS],
+    eco: [T.PLANT, T.SEWAGE, T.RECYCLING, T.WTE, T.CAMPUS, T.VFARM, T.HYDROGEN],
     service: [T.POLICE, T.FIRE, T.SCHOOL, T.HOSPITAL, T.UNIVERSITY],
     leisure: [T.PARK, T.PLAYGROUND, T.SPORTS, T.POOL, T.CITYPARK, T.MARINA, T.ZOO],
     fun: [T.MARKET, T.CINEMA, T.THEATER, T.MUSEUM, T.STADIUM, T.FUNPARK, T.TVTOWER]
   };
   const SHAPES = {
     [T.ROAD]: 'line', [T.AVENUE]: 'line', [T.RAIL]: 'line',
-    [T.RES]: 'area', [T.COM]: 'area', [T.IND]: 'area', [T.PARK]: 'area'
+    [T.RES]: 'area', [T.COM]: 'area', [T.IND]: 'area', [T.PARK]: 'area',
+    [T.TUBE]: 'line', [T.PLANT]: 'area', [Sim.UNTUBE]: 'line'
   };
   const SHORTCUTS = {
     [T.ROAD]: '1', [T.RES]: '2', [T.COM]: '3', [T.IND]: '4', [T.COAL]: '5',
@@ -40,6 +44,10 @@
   const TOOLS = [...BASIC_TOOLS];
   for (const [category, types] of Object.entries(MENU)) {
     for (const type of types) {
+      if (type === Sim.UNTUBE) {
+        TOOLS.push({ id: type, category, name: 'Tunnel zuschütten', color: '#a0522d', shape: SHAPES[type] });
+        continue;
+      }
       TOOLS.push({
         id: type, category, name: Sim.BUILDINGS[type].name,
         color: ZONE_COLORS[type] || CATEGORY_COLORS[category],
@@ -65,7 +73,20 @@
   let marker = null;       // Brandmarkierung
   const pointers = new Map();
   const keys = new Set();
-  const view = { overlay: 'none', preview: [], markers: [], radius: null, cars: new Map(), trains: new Map(), boats: new Map(), plane: null };
+  const view = {
+    overlay: 'none', preview: [], markers: [], radius: null, underground: false, tubeHint: false,
+    light: { night: false, tint: null, shadow: 0.28 },
+    cars: new Map(), walkers: new Map(), trains: new Map(), metro: [], boats: new Map(), plane: null
+  };
+
+  // Beim Tunnelbau (und in der Ansicht „Untergrund“) wird die Stadt durchsichtig
+  const digging = () => tool.id === T.TUBE || tool.id === Sim.UNTUBE;
+  function updateViewMode() {
+    view.underground = view.overlay === 'tunnel' || digging();
+    view.tubeHint = !view.underground && tool.id === T.SUBSTATION;
+  }
+  // Im Untergrund schüttet der Abriss Tunnel zu, statt oben etwas abzureißen
+  const activeTool = () => (tool.id === Sim.BULLDOZE && view.underground ? Sim.UNTUBE : tool.id);
   const vehicles = Vehicles.create();
 
   const euro = (v) => `${Math.round(v).toLocaleString('de-DE')} €`;
@@ -132,8 +153,15 @@
     const diff = budget.income - budget.upkeep;
     $('balance').textContent = `${diff >= 0 ? '+' : ''}${euro(diff)} / Monat`;
     $('balance').className = diff < 0 ? 'bad' : diff > 0 ? 'good' : '';
-    $('balance').title = `Steuern ${euro(budget.income - budget.tickets)} · Eintritt ${euro(budget.tickets)} · ` +
-      `Unterhalt ${euro(budget.upkeep - budget.admin)} · Verwaltung ${euro(budget.admin)}`;
+    $('balance').title = `Steuern ${euro(budget.income - budget.tickets - budget.fares - budget.fees - budget.fund)} · ` +
+      `Eintritt ${euro(budget.tickets)} · Fahrgeld ${euro(budget.fares)} · Gebühren ${euro(budget.fees)} · ` +
+      `Klimafonds ${euro(budget.fund)} · ` +
+      `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs)} · Verwaltung ${euro(budget.admin)} · ` +
+      `Umweltprogramme ${euro(budget.programs)}`;
+    const rated = st.pop >= 100;
+    $('ecoGrade').textContent = rated ? st.eco.grade : '–';
+    $('ecoScore').textContent = rated ? `${st.eco.score} von 100` : 'ab 100 Einw.';
+    $('ecoButton').dataset.grade = rated ? st.eco.grade : '';
     $('pop').textContent = st.pop.toLocaleString('de-DE');
     const rank = Sim.rank(state), next = Sim.MILESTONES[state.milestone];
     const previous = state.milestone ? Sim.MILESTONES[state.milestone - 1].pop : 0;
@@ -204,7 +232,19 @@
         if (!hint && checks.every((c) => c.ok)) hint = 'Alles erfüllt – das Gebäude wächst mit der Zeit.';
       }
     } else if (type !== T.NONE && type !== T.RUBBLE) {
+      const people = (v) => `${v.toLocaleString('de-DE')} Menschen`;
       rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
+      if (b.co2 !== undefined) {
+        rows.push(['Auslastung', `${Math.round(state.load[i] * 100)} %`]);
+        rows.push(['CO₂', b.co2 === 0 ? 'keins' : b.co2 <= 0.1 ? 'sehr wenig' : b.co2 < 1 ? 'mittel' : 'sehr viel']);
+      }
+      if (b.sewage) rows.push(['Klärt Abwasser für', people(b.sewage)]);
+      if (b.recycle) rows.push(['Verwertet Müll für', people(b.recycle)]);
+      if (b.burn) rows.push(['Verbrennt Müll für', people(b.burn)]);
+      if (type === T.SUBSTATION && state.active[i]) {
+        rows.push(['Linie', `U${state.line[i]}`]);
+        rows.push(['Fahrgäste', `${Math.round(state.riders[i]).toLocaleString('de-DE')} am Tag`]);
+      }
       if (b.tickets) rows.push(['Einnahmen', euro(state.active[i] ? Math.min(b.tickets[1], state.stats.pop * b.tickets[0]) : 0)]);
       if (b.power) rows.push(['Leistung', b.power]);
       if (b.use) rows.push(['Stromverbrauch', b.use]);
@@ -213,7 +253,12 @@
       if (state.work[i]) hint = 'Wird gerade gebaut.';
       else if (b.use && !state.powered[i]) hint = 'Ohne Strom außer Betrieb.';
       else if (type === T.STATION && !state.active[i]) hint = 'Keine Verbindung: Gleise zu einem zweiten Bahnhof oder zum Kartenrand legen.';
+      else if (type === T.SUBSTATION && !state.active[i]) {
+        hint = `Fährt noch nicht: per Tunnel mit einer zweiten Station verbinden, mindestens ${Sim.SUBWAY_SPACING} Felder entfernt.`;
+      } else if (b.co2 !== undefined && !state.load[i]) hint = 'In Bereitschaft: Gerade reicht anderer, sauberer Strom.';
     }
+    if (state.tube[i]) rows.push(['U-Bahn-Tunnel', state.line[i] ? `Linie U${state.line[i]}` : 'noch ohne Station']);
+    if (Sim.isZone(type)) rows.push(['Wege ohne Auto', `${Math.round(state.transit[i] * 100)} %`]);
     if (Sim.isRoad(type)) rows.push(['Verkehr', `${Math.round(state.traffic[i] * 100)} % Auslastung`]);
     if (state.terrain[i] !== 1) {
       rows.push(['Bodenwert', `${Math.round(state.value[i] * 100)} %`]);
@@ -271,7 +316,7 @@
     button.querySelector('.swatch').style.background = t.color;
     const name = button.querySelector('.name');
     name.textContent = t.name;
-    const cost = building ? building.cost : t.id === Sim.BULLDOZE ? Sim.BULLDOZE_COST : null;
+    const cost = building ? building.cost : t.id === Sim.BULLDOZE || t.id === Sim.UNTUBE ? Sim.BULLDOZE_COST : null;
     if (cost !== null) {
       const small = document.createElement('span');
       small.className = 'cost';
@@ -336,7 +381,8 @@
     const text = $('toolText');
     if (text) {
       const b = tool.category === openCategory && Sim.BUILDINGS[tool.id];
-      text.textContent = b ? b.desc || ZONE_HELP[tool.id] || '' : '';
+      const undo = tool.id === Sim.UNTUBE && openCategory === 'subway';
+      text.textContent = b ? b.desc || ZONE_HELP[tool.id] || '' : undo ? 'Entfernt Tunnel. Taste U zeigt den Untergrund.' : '';
     }
   }
 
@@ -345,6 +391,7 @@
     drag = null;
     if (t.id !== 'hand') { selected = null; $('info').hidden = true; }
     canvas.style.cursor = t.id === 'hand' ? 'grab' : 'crosshair';
+    updateViewMode();
     refreshToolbar();
     refreshPreview();
   }
@@ -388,7 +435,7 @@
     const marked = new Map(); // jedes Feld nur einmal, auch bei großen Gebäuden
     let total = 0, count = 0, reason = '', size = 1;
     for (const [x, y] of cursors) {
-      const check = Sim.canBuild(state, x, y, tool.id);
+      const check = Sim.canBuild(state, x, y, activeTool());
       const tiles = check.tiles && check.tiles.length ? check.tiles : [[x, y]];
       const isNew = tiles.some(([tx, ty]) => !marked.has(`${tx},${ty}`));
       for (const [tx, ty] of tiles) if (inMap(tx, ty)) marked.set(`${tx},${ty}`, { x: tx, y: ty, ok: check.ok });
@@ -398,7 +445,8 @@
     view.preview = [...marked.values()];
 
     const building = Sim.BUILDINGS[tool.id];
-    const reach = building && (building.radius || (building.transit && building.transit[1]) || (building.leisure && building.leisure[1]));
+    const reach = building && (building.radius || (building.transit && building.transit[1]) ||
+      (building.charging && building.charging[1]) || (building.leisure && building.leisure[1]));
     if (reach && cursors.length) {
       const n = Sim.sizeOf(tool.id), half = (n - 1) / 2;
       view.radius = { x: hover[0] - ((n - 1) >> 1) + half, y: hover[1] - ((n - 1) >> 1) + half, r: reach + half };
@@ -416,7 +464,7 @@
   }
 
   function applyBuild(tiles) {
-    const result = Sim.build(state, tiles, tool.id);
+    const result = Sim.build(state, tiles, activeTool());
     if (result.broke) notice('Dafür reicht das Geld nicht.');
     else if (!result.built && result.reason) notice(result.reason);
     if (result.built) { updateHud(); save(); playerChanged(); }
@@ -455,7 +503,9 @@
       const pop = index ? `ab ${Sim.MILESTONES[index - 1].pop.toLocaleString('de-DE')} Einwohnern` : 'Start';
       title.textContent = `${reached ? '✓' : '🔒'} ${rank}. ${name}`;
       const detail = document.createElement('span');
-      const news = rank === 1 ? ['Straßen, Zonen, Strom, Polizei, Feuerwehr, Schule, Park, Spielplatz'] : describeUnlocks(rank);
+      const news = rank === 1
+        ? ['Straßen, Zonen, Kohle, Windrad, Aufforsten, Polizei, Feuerwehr, Schule, Park, Spielplatz']
+        : describeUnlocks(rank);
       detail.textContent = `${pop}${news.length ? ` – ${news.join(', ')}` : ''}`;
       item.append(title, detail);
       box.appendChild(item);
@@ -479,6 +529,162 @@
     fillList($('levelUpList'), announced);
     $('levelUp').hidden = false;
   }
+
+  /* ---------- Umweltbilanz ---------- */
+  function element(parent, tag, text, className) {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    if (className) el.className = className;
+    parent.appendChild(el);
+    return el;
+  }
+
+  function meter(parent, label, value, text, tone) {
+    const row = element(parent, 'div', undefined, 'meter');
+    element(row, 'span', label);
+    const bar = element(row, 'i', undefined, 'track');
+    const fill = element(bar, 'i', undefined, tone);
+    fill.style.width = `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
+    element(row, 'b', text);
+  }
+
+  const tonnes = (v) => `${Math.round(v).toLocaleString('de-DE')} t`;
+  const percent = (v) => `${Math.round(v * 100)} %`;
+  const grade = (v) => (v >= 0.7 ? 'fine' : v >= 0.4 ? 'medium' : 'poor');
+
+  function renderEco() {
+    const st = state.stats, eco = st.eco;
+    $('ecoSummary').textContent = st.pop >= 100
+      ? `Öko-Index ${eco.grade} · ${eco.score} von 100`
+      : 'Der Öko-Index zählt ab 100 Einwohnern.';
+    $('ecoNote').textContent = state.grace
+      ? `Schonfrist: Müll, Abwasser und Öko-Index wirken erst allmählich, voll in ${state.grace} Monaten.`
+      : 'Ab 60 Punkten zahlt der Klimafonds jeden Monat Geld, und mehr Menschen wollen zuziehen.';
+
+    const parts = $('ecoParts');
+    parts.textContent = '';
+    for (const part of Sim.ECO_PARTS) {
+      const value = eco.parts[part.id];
+      meter(parts, part.name, value, percent(value), grade(value));
+    }
+
+    const co2 = $('ecoCo2');
+    co2.textContent = '';
+    const most = Math.max(1, eco.emitted, eco.sinks.forest + eco.sinks.parks);
+    for (const [label, value] of [['Stromerzeugung', eco.sources.power], ['Heizen', eco.sources.heating],
+      ['Autoverkehr', eco.sources.traffic], ['Industrie, Hafen, Flughafen', eco.sources.industry]]) {
+      meter(co2, label, value / most, tonnes(value), 'poor');
+    }
+    meter(co2, 'Wälder binden', eco.sinks.forest / most, `− ${tonnes(eco.sinks.forest)}`, 'fine');
+    meter(co2, 'Parks, Gründächer, Farmen', eco.sinks.parks / most, `− ${tonnes(eco.sinks.parks)}`, 'fine');
+    $('ecoNet').textContent = eco.net <= 0
+      ? 'Bilanz: klimaneutral – die Natur bindet mehr, als die Stadt ausstößt.'
+      : `Bilanz: ${tonnes(eco.net)} CO₂ je Monat zu viel.`;
+    $('ecoNet').className = eco.net <= 0 ? 'good' : '';
+
+    const supply = $('ecoSupply');
+    supply.textContent = '';
+    meter(supply, 'Recycling', st.recycleShare, percent(st.recycleShare), grade(st.recycleShare));
+    meter(supply, 'Geklärtes Abwasser', st.sewageCover, percent(st.sewageCover), grade(st.sewageCover));
+    meter(supply, 'Ökostrom', st.renewable, percent(st.renewable), grade(st.renewable));
+    const budget = Sim.computeBudget(state);
+    $('ecoSubway').textContent = st.subwayStations
+      ? `U-Bahn: ${st.subwayStations} Stationen · ${st.riders.toLocaleString('de-DE')} Fahrgäste am Tag · ${euro(budget.fares)} Fahrgeld im Monat`
+      : 'U-Bahn: noch keine fahrende Linie.';
+    $('ecoFund').textContent = `Gebühren für Abwasser und Müll: ${euro(budget.fees)} · Klimafonds: ${euro(budget.fund)} · ` +
+      `Programme: ${euro(budget.programs)} (je Monat)`;
+
+    const programs = $('ecoPrograms');
+    programs.textContent = '';
+    for (const policy of Sim.POLICIES) {
+      const on = Sim.hasPolicy(state, policy.id);
+      const locked = !on && !state.sandbox && Sim.rank(state) < policy.rank;
+      const row = element(programs, 'label', undefined, `program${locked ? ' locked' : ''}${on ? ' on' : ''}`);
+      const box = element(row, 'input');
+      box.type = 'checkbox';
+      box.checked = on;
+      box.disabled = locked;
+      const text = element(row, 'span');
+      element(text, 'b', policy.name);
+      element(text, 'small', policy.desc);
+      element(row, 'em', locked ? `🔒 ab ${Sim.RANK_NAMES[policy.rank - 1]}`
+        : policy.perHead ? `${euro(Sim.policyCost(state, policy))} / Monat` : 'kostenlos');
+      box.addEventListener('change', () => {
+        Sim.setPolicy(state, policy.id, box.checked);
+        save();
+        playerChanged();
+        updateHud();
+        renderEco();
+      });
+    }
+
+    const goals = $('ecoGoals');
+    goals.textContent = '';
+    for (const goal of Sim.GOALS) {
+      const done = Sim.goalReached(state, goal.id);
+      const item = element(goals, 'li', undefined, done ? 'reached' : '');
+      element(item, 'b', `${done ? '✓' : '○'} ${goal.name}`);
+      const need = goal.pop ? ` (ab ${goal.pop.toLocaleString('de-DE')} Einwohnern)` : '';
+      element(item, 'span', `${goal.text}${need} · Prämie ${euro(goal.reward)}${done ? '' : ` · jetzt: ${goal.now(state)}`}`);
+    }
+  }
+
+  function showEco() {
+    keys.clear();
+    drag = null;
+    renderEco();
+    $('eco').hidden = false;
+  }
+  $('ecoButton').addEventListener('click', showEco);
+  $('ecoClose').addEventListener('click', () => { $('eco').hidden = true; });
+
+  /* ---------- Tageszeit ---------- */
+  const LIGHT_KEY = 'stadtbaumeister.light';
+  const DAY_LENGTH = 240;
+  let lightMode = ['auto', 'day', 'evening', 'night'].includes(storage.getItem(LIGHT_KEY)) ? storage.getItem(LIGHT_KEY) : 'auto';
+  let dayClock = 20;
+
+  const blend = (a, b, k) => {
+    const part = (c, i) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
+    return `rgb(${[0, 1, 2].map((i) => Math.round(part(a, i) + (part(b, i) - part(a, i)) * k)).join(',')})`;
+  };
+  const SUNSET = '#ffb070', DUSK = '#6a76a0', DAWN = '#ffc9a2';
+
+  function currentLight() {
+    const day = { night: false, tint: null, shadow: 0.28 };
+    const evening = { night: false, tint: { color: SUNSET, alpha: 0.42 }, shadow: 0.36 };
+    const night = { night: true, tint: null, shadow: 0 };
+    if (lightMode === 'day') return day;
+    if (lightMode === 'evening') return evening;
+    if (lightMode === 'night') return night;
+    const t = dayClock % DAY_LENGTH;
+    const part = (from, to) => (t - from) / (to - from);
+    if (t < 140) return day;
+    if (t < 160) {
+      const k = part(140, 160);
+      return { night: false, prepareNight: k > 0.4, tint: { color: SUNSET, alpha: 0.42 * k }, shadow: 0.28 + 0.08 * k };
+    }
+    if (t < 172) {
+      const k = part(160, 172);
+      return { night: false, prepareNight: true, tint: { color: blend(SUNSET, DUSK, k), alpha: 0.42 + 0.58 * k }, shadow: 0.36 - 0.28 * k };
+    }
+    if (t < 214) return night;
+    if (t < 228) {
+      const k = part(214, 228);
+      return { night: false, tint: { color: blend(DUSK, DAWN, k), alpha: 1 - 0.65 * k }, shadow: 0.08 + 0.2 * k };
+    }
+    return { night: false, tint: { color: DAWN, alpha: 0.35 * (1 - part(228, 240)) }, shadow: 0.28 };
+  }
+
+  function setLight(mode) {
+    lightMode = mode;
+    storage.setItem(LIGHT_KEY, mode);
+    for (const select of document.querySelectorAll('.lightSelect')) select.value = mode;
+  }
+  for (const select of document.querySelectorAll('.lightSelect')) {
+    select.addEventListener('change', (e) => { setLight(e.target.value); e.target.blur(); });
+  }
+  setLight(lightMode);
 
   $('rankButton').addEventListener('click', showLevels);
   $('levelsClose').addEventListener('click', () => { $('levels').hidden = true; });
@@ -593,7 +799,14 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
-  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp'].some((id) => !$(id).hidden);
+  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco'].some((id) => !$(id).hidden);
+
+  function setOverlay(value) {
+    view.overlay = value;
+    $('overlay').value = value;
+    updateViewMode();
+    refreshPreview();
+  }
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || modalOpen()) return;
@@ -601,6 +814,7 @@
     const key = e.key.toLowerCase();
     if (PAN_KEYS[key]) { keys.add(key); e.preventDefault(); return; }
     if (e.code === 'Space') { e.preventDefault(); setSpeed(speed ? 0 : 1); return; }
+    if (key === 'u') { setOverlay(view.overlay === 'tunnel' ? 'none' : 'tunnel'); return; }
     // Nicht jedes Werkzeug hat eine Kurztaste
     const found = TOOLS.find((t) => t.key?.toLowerCase() === (key === 'escape' ? 'esc' : key));
     if (!found) return;
@@ -627,7 +841,7 @@
     updateHud();
   });
   $('tax').addEventListener('change', (e) => { save(); playerChanged(); e.target.blur(); });
-  $('overlay').addEventListener('change', (e) => { view.overlay = e.target.value; e.target.blur(); });
+  $('overlay').addEventListener('change', (e) => { setOverlay(e.target.value); e.target.blur(); });
 
   function openDialog(canContinue) {
     keys.clear();
@@ -947,6 +1161,7 @@
     const events = Sim.tick(state);
     for (const event of events) {
       if (event.kind === 'level') celebrate(event);
+      else if (event.kind === 'goal') toast(`🌿 ${event.text}`, 'good', showEco);
       else if (event.x === undefined) toast(event.text, event.kind);
       else {
         marker = { x: event.x, y: event.y, until: performance.now() + 9000 };
@@ -974,10 +1189,15 @@
     }
     if (keys.size) clampCamera();
 
+    if (speed && !modalOpen()) dayClock += dt / 1000;
+    view.light = currentLight();
     Object.assign(view, vehicles.update(state, dt, speed > 0 && !modalOpen()));
     view.markers = marker && time < marker.until ? [marker] : [];
     renderer.draw(state, view, time);
-    if (time - miniClock > 200) { miniClock = time; renderer.drawMinimap(state, minimap, view.overlay); }
+    if (time - miniClock > 200) {
+      miniClock = time;
+      renderer.drawMinimap(state, minimap, view.underground ? 'none' : view.overlay, view.underground);
+    }
     requestAnimationFrame(frame);
   }
 

@@ -1,7 +1,7 @@
 /* Stadtbaumeister – setzt Landschaft, Gebäude, Schatten und Bewegtes zum Bild zusammen */
 (function (root) {
   'use strict';
-  const { Sim, Art, ArtZones, Landscape } = root;
+  const { Sim, Art, ArtZones, ArtEco, Landscape } = root;
   const { T, TERRAIN } = Sim;
 
   const HW = 32; // halbe Kachelbreite
@@ -12,11 +12,18 @@
   const LOW = { w: 80, h: 108, x: 40, y: 84 };
   const TALL = { w: 80, h: 180, x: 40, y: 156 };
 
+  // Nachts werden die Bausteine abgedunkelt und die gemerkten Lichter darübergelegt
+  const NIGHT_SHADE = 'rgba(12,22,52,.62)';
+  const MAX_PAGES = 16;
+  const LINE_COLORS = ['#2f8ff0', '#e8483b', '#35b56a', '#f2b61e', '#a45ad8', '#12b5c4', '#f27a1a', '#e45a9c'];
+
   function createRenderer(canvas) {
     const ctx = canvas.getContext('2d');
     const landscape = Landscape.create(HW, HH);
     const sprites = new Map();
     let spriteScale = 1;
+    let scaleCap = 3;
+    let lastOverflow = -Infinity;
     const cam = { x: 0, y: Sim.SIZE * HH, zoom: 0.85 };
     let width = 0, height = 0, dpr = 1;
 
@@ -51,6 +58,7 @@
 
     function resetPages() {
       sprites.clear();
+      pages.length = Math.min(pages.length, 4); // überzählige Seiten wieder freigeben
       for (const page of pages) page.getContext('2d').clearRect(0, 0, PAGE, PAGE);
       shelf = { page: 0, x: 0, y: 0, height: 0 };
     }
@@ -111,7 +119,7 @@
       const n = what.size || 1;
       if (n === 1) {
         const tall = (what.kind === 'zone' && what.level >= 4) || (what.kind === 'site' && what.level >= 4) ||
-          (what.kind === 'civic' && (what.type === T.COAL || what.type === T.WIND));
+          (what.kind === 'civic' && (what.type === T.COAL || what.type === T.WIND || what.type === T.VFARM));
         return tall ? TALL : LOW;
       }
       const above = (HEIGHTS[what.type] || 100) + n * 16;
@@ -125,6 +133,12 @@
       const solid = drawingBoard(`s${size.w}x${size.h}`, size);
       const target = { ground: ground.context, solid: solid.context, shadows: [], emitters: [] };
       Art.paint(target, what);
+
+      if (what.night) {
+        darken(ground);
+        darken(solid);
+        lightUp(ground.context, solid.context, target);
+      }
 
       const shadow = new Path2D();
       for (const part of target.shadows) {
@@ -145,9 +159,46 @@
       };
     }
 
-    function sprite(key, what) {
-      let found = sprites.get(key);
-      if (!found) sprites.set(key, (found = buildSprite(what)));
+    function darken({ board, context }) {
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalCompositeOperation = 'source-atop';
+      context.fillStyle = NIGHT_SHADE;
+      context.fillRect(0, 0, board.width, board.height);
+      context.restore();
+    }
+
+    function lightUp(ground, solid, { lights, lamps }) {
+      const halo = (context, x, y, rx, ry, color) => {
+        context.save();
+        context.translate(x, y);
+        context.scale(1, ry / rx);
+        const g = context.createRadialGradient(0, 0, 0, 0, 0, rx);
+        g.addColorStop(0, color);
+        g.addColorStop(1, 'rgba(255,200,110,0)');
+        context.fillStyle = g;
+        context.fillRect(-rx, -rx, rx * 2, rx * 2);
+        context.restore();
+      };
+      for (const lamp of lamps) {
+        halo(ground, lamp.x, lamp.ground, 17, 9, 'rgba(255,206,120,.55)');
+        halo(solid, lamp.x, lamp.y, 5, 5, 'rgba(255,226,160,.9)');
+        solid.fillStyle = '#fff4d2';
+        solid.fillRect(lamp.x - 0.9, lamp.y - 0.7, 1.8, 1.5);
+      }
+      for (const light of lights) {
+        solid.beginPath();
+        light.points.forEach(([x, y], k) => (k ? solid.lineTo(x, y) : solid.moveTo(x, y)));
+        solid.closePath();
+        solid.fillStyle = light.color;
+        solid.fill();
+      }
+    }
+
+    function sprite(key, what, night) {
+      const full = night ? `${key}~n` : key;
+      let found = sprites.get(full);
+      if (!found) sprites.set(full, (found = buildSprite(night ? { ...what, night } : what)));
       return found;
     }
 
@@ -172,10 +223,10 @@
      * Was wird beim Zeichnen von Kachel i gemalt? Große Gebäude werden nur einmal gezeichnet:
      * beim Feld rechts oben, weil dann die Reihenfolge zu allen Nachbarn stimmt.
      */
-    function spriteFor(s, i) {
+    function spriteFor(s, i, night = false) {
       const type = s.type[i], variant = s.variant[i] & 7;
       if (type === T.NONE) {
-        return s.terrain[i] === TERRAIN.FOREST ? sprite(`f${variant}`, { kind: 'forest', variant }) : null;
+        return s.terrain[i] === TERRAIN.FOREST ? sprite(`f${variant}`, { kind: 'forest', variant }, night) : null;
       }
       const bridge = s.terrain[i] === TERRAIN.WATER, wet = bridge ? 1 : 0;
       if (type === T.ROAD || type === T.AVENUE) {
@@ -183,14 +234,16 @@
         const wear = s.variant[i] & 3;
         // Mehrspurig nebeneinander gebaute Straßen bekommen keine Zebrastreifen auf jedem Feld
         const wide = inBlock(s, i);
-        return sprite(`r${joined}.${wet}.${wear}.${type}.${wide ? 1 : 0}`,
-          { kind: 'road', links: joined, bridge, avenue, wide, variant: wear });
+        // Mit Stadtgrün oder in guter Lage säumen Bäume die Straße
+        const leafy = leafyRoad(s, i);
+        return sprite(`r${joined}.${wet}.${wear}.${type}.${wide ? 1 : 0}.${leafy ? 1 : 0}`,
+          { kind: 'road', links: joined, bridge, avenue, wide, leafy, variant: wear }, night);
       }
       if (type === T.RAIL) {
         // Nur wo das Gleis endet, führt es in den Bahnhof; vorbeiführende Strecken bleiben gerade
         let joined = links(s, i, Sim.isRail);
         if ([1, 2, 4, 8].filter((bit) => joined & bit).length < 2) joined = links(s, i, toRail);
-        return sprite(`t${joined}.${wet}`, { kind: 'rail', links: joined, bridge, variant: 0 });
+        return sprite(`t${joined}.${wet}`, { kind: 'rail', links: joined, bridge, variant: 0 }, night);
       }
       if (type === T.CROSSING) {
         let rails = links(s, i, toRail), road = links(s, i, Sim.isRoad);
@@ -198,26 +251,32 @@
         else rails = rails & 3 && !(road & 3 && !(road & 12)) ? 3 : 12;
         if (!road) road = rails === 3 ? 12 : 3;
         else road = rails === 3 ? (road & 12) || 12 : (road & 3) || 3;
-        return sprite(`c${road}.${rails}.${wet}`, { kind: 'crossing', links: road, railLinks: rails, bridge, variant: 0 });
+        return sprite(`c${road}.${rails}.${wet}`, { kind: 'crossing', links: road, railLinks: rails, bridge, variant: 0 }, night);
       }
       if (Sim.isZone(type)) {
         const level = s.level[i], powered = s.powered[i] === 1;
-        if (!level) return sprite(`e${type}`, { kind: 'zone', type, level: 0, variant: 0 });
+        if (!level) return sprite(`e${type}`, { kind: 'zone', type, level: 0, variant: 0 }, night);
         if (s.work[i]) {
-          return sprite(`b${level}.${variant & 3}`, { kind: 'site', level, size: 1, variant: variant & 3 });
+          return sprite(`b${level}.${variant & 3}`, { kind: 'site', level, size: 1, variant: variant & 3 }, night);
         }
         const look = ArtZones.resolve(type, level, s.style[i]);
-        return sprite(`z${type}.${level}.${look.design}.${look.color}.${powered ? 1 : 0}`,
-          { kind: 'zone', type, level, design: look.design, variant: look.color, powered });
+        // Förderprogramme sieht man auf den Dächern – nach und nach, nicht auf allen
+        const solar = Sim.hasPolicy(s, 'solar') && s.variant[i] % 5 !== 0;
+        const greenRoof = Sim.hasPolicy(s, 'green') && s.variant[i] % 4 !== 1;
+        return sprite(`z${type}.${level}.${look.design}.${look.color}.${powered ? 1 : 0}.${solar ? 1 : 0}${greenRoof ? 1 : 0}`,
+          { kind: 'zone', type, level, design: look.design, variant: look.color, powered, solar, greenRoof }, night);
       }
-      if (type === T.RUBBLE) return sprite(`x${variant}`, { kind: 'rubble', variant });
+      if (type === T.RUBBLE) return sprite(`x${variant}`, { kind: 'rubble', variant }, night);
       const size = Sim.sizeOf(type);
       if (size > 1 && s.part[i] !== size - 1) return null;
-      if (s.work[i]) return sprite(`B${size}`, { kind: 'site', level: 3, size, variant: 0 });
+      if (s.work[i] && type !== T.OFFSHORE) return sprite(`B${size}`, { kind: 'site', level: 3, size, variant: 0 }, night);
       const powered = s.powered[i] === 1;
       const look = type === T.PARK ? variant : 0;
-      return sprite(`k${type}.${look}.${powered ? 1 : 0}`, { kind: 'civic', type, size, variant: look, powered });
+      return sprite(`k${type}.${look}.${powered ? 1 : 0}`, { kind: 'civic', type, size, variant: look, powered }, night);
     }
+
+    const leafyRoad = (s, i) => s.terrain[i] !== TERRAIN.WATER && s.type[i] === T.ROAD &&
+      s.variant[i] % 3 !== 2 && (Sim.hasPolicy(s, 'green') || s.value[i] > 0.66);
 
     // Waagerechter Versatz vom Zeichenfeld zur Mitte des Grundstücks
     const centerShift = (s, i) => (s.part[i] || Sim.sizeOf(s.type[i]) > 1 ? -(Sim.sizeOf(s.type[i]) - 1) * HW : 0);
@@ -234,9 +293,9 @@
     let shadeKey = null;
 
     function updateShadows(s) {
-      let hash = s.seed | 0;
+      let hash = (s.seed | 0) ^ (s.policies << 20);
       for (let i = 0; i < s.type.length; i++) {
-        const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0);
+        const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0) + (leafyRoad(s, i) ? 2 : 0);
         hash = (Math.imul(hash, 31) + state + s.style[i] * 65536) | 0;
       }
       if (hash === shadeKey) return;
@@ -261,9 +320,10 @@
       c.fill(all, 'nonzero');
     }
 
-    function drawShadows(s) {
+    function drawShadows(s, strength) {
+      if (strength <= 0) return;
       updateShadows(s);
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = strength;
       ctx.drawImage(shade, -SHADE_LEFT, -SHADE_TOP, shade.width / SHADE_SCALE, shade.height / SHADE_SCALE);
       ctx.globalAlpha = 1;
     }
@@ -288,7 +348,9 @@
     const puffs = {};
     function puff(tone) {
       if (puffs[tone]) return puffs[tone];
-      const color = { steam: '244,246,248', grey: '150,150,152', dark: '84,80,78' }[tone];
+      const color = {
+        steam: '244,246,248', grey: '150,150,152', dark: '84,80,78', smog: '150,128,92', cloud: '12,24,44'
+      }[tone];
       const image = document.createElement('canvas');
       image.width = image.height = 64;
       const c = image.getContext('2d');
@@ -301,20 +363,19 @@
       return (puffs[tone] = image);
     }
 
-    function smoke(x, y, time, seed, tone, size) {
+    function smoke(x, y, time, seed, tone, size, faint = 1) {
       const image = puff(tone);
       for (let k = 0; k < 6; k++) {
         const age = (time / 4200 + k / 6 + seed) % 1;
         const radius = (3.4 + age * 9) * size;
         const drift = age * age * 20 * size + Math.sin(age * 9 + seed * 12) * 1.6;
-        ctx.globalAlpha = Math.min(1, age * 9) * (1 - age * age);
+        ctx.globalAlpha = Math.min(1, age * 9) * (1 - age * age) * faint;
         ctx.drawImage(image, x + drift - radius, y - age * 26 * size - radius, radius * 2, radius * 2);
       }
       ctx.globalAlpha = 1;
     }
 
-    function drawRotor(cx, cy, time, seed) {
-      const hubX = cx + 1.5, hubY = cy - 52.5;
+    function drawRotor(hubX, hubY, time, seed, night) {
       const turn = time / 520 + seed;
       for (let k = 0; k < 3; k++) {
         const a = turn + (k * Math.PI * 2) / 3;
@@ -322,12 +383,212 @@
         poly([
           [hubX - dy * 1.5, hubY + dx * 1.5], [hubX + dx * 9 - dy * 2.4, hubY + dy * 9 + dx * 2.4],
           [hubX + dx * 25, hubY + dy * 25], [hubX + dx * 4 + dy * 1.1, hubY + dy * 4 - dx * 1.1]
-        ], '#f4f6f7', 'rgba(90,102,110,.7)');
+        ], night ? '#6c7690' : '#f4f6f7', 'rgba(90,102,110,.7)');
       }
       ctx.fillStyle = '#7b858c';
       ctx.beginPath();
       ctx.arc(hubX, hubY, 2, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Scheinwerfer vorne, Rücklichter hinten
+    function carLights(cx, cy, car) {
+      const f = car.forward || 1;
+      const end = (way) => iso(cx, cy, car.u + (car.alongU ? way * 0.085 : 0), car.v + (car.alongU ? 0 : way * 0.085), 2.2);
+      const [x, y] = end(f);
+      ctx.fillStyle = 'rgba(255,232,160,.22)';
+      ctx.beginPath();
+      ctx.ellipse(...end(f * 2.1), 5, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff3c4';
+      ctx.fillRect(x - 1, y - 1, 2, 1.8);
+      const [bx, by] = end(-f);
+      ctx.fillStyle = '#ff4436';
+      ctx.fillRect(bx - 0.8, by - 0.8, 1.6, 1.5);
+    }
+
+    function drawWalker(cx, cy, walker, night) {
+      const [x, y] = iso(cx, cy, walker.u, walker.v);
+      ctx.globalAlpha = night ? 0.55 : 1;
+      if (walker.bike) {
+        ctx.strokeStyle = '#1f2328';
+        ctx.lineWidth = 0.55;
+        for (const dx of [-1.9, 1.9]) {
+          ctx.beginPath();
+          ctx.arc(x + dx, y - 1.2, 1.35, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1;
+      }
+      const lift = walker.bike ? 1.4 : walker.step;
+      ctx.fillStyle = walker.color;
+      ctx.fillRect(x - 0.85, y - 4.2 - lift, 1.7, 2.7);
+      ctx.fillStyle = '#d9ac86';
+      ctx.fillRect(x - 0.7, y - 5.8 - lift, 1.4, 1.5);
+      if (!walker.bike) {
+        ctx.fillStyle = '#3a3f46';
+        ctx.fillRect(x - 0.8, y - 1.7, 0.7, 1.7);
+        ctx.fillRect(x + 0.2, y - 1.7 - walker.step, 0.7, 1.7);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Liegengebliebene Müllsäcke an der Grundstücksecke
+    function drawWaste(cx, cy, variant) {
+      for (let k = 0; k < 2 + (variant % 3); k++) {
+        const [x, y] = iso(cx, cy, 0.4 - (k % 2) * 0.07, 0.24 + k * 0.065);
+        ctx.fillStyle = k % 3 === 2 ? '#6e5c3c' : '#23262a';
+        ctx.beginPath();
+        ctx.ellipse(x, y - 1.8, 2.6, 2.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(x - 0.5, y - 4.8, 1, 1.4);
+        ctx.fillStyle = 'rgba(255,255,255,.28)';
+        ctx.fillRect(x - 1.4, y - 3, 1, 0.9);
+      }
+    }
+
+    /* ---------- Himmel und Luft ---------- */
+    // Braune Dunstschwaden, wo die Luft schlecht ist
+    function drawSmog(s, time, visible) {
+      const image = puff('smog');
+      const n = s.size;
+      for (let by = 0; by < n; by += 3) {
+        for (let bx = 0; bx < n; bx += 3) {
+          let sum = 0;
+          for (let dy = 0; dy < 3 && by + dy < n; dy++) {
+            for (let dx = 0; dx < 3 && bx + dx < n; dx++) sum += s.pollution[(by + dy) * n + bx + dx];
+          }
+          const haze = sum / 9 - 0.2;
+          if (haze <= 0) continue;
+          const x = bx + 1.5, y = by + 1.5;
+          const cx = (x - y) * HW + Math.sin(time / 3800 + bx) * 12, cy = (x + y) * HH - 26;
+          if (!visible(cx, cy)) continue;
+          ctx.globalAlpha = Math.min(0.42, haze * 0.8);
+          ctx.drawImage(image, cx - 120, cy - 56, 240, 112);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawCloudShadows(s, time, strength) {
+      const image = puff('cloud');
+      const span = s.size * HW * 2 + 1200;
+      ctx.globalAlpha = 0.13 * strength;
+      for (let k = 0; k < 6; k++) {
+        const x = ((time * (0.011 + (k % 3) * 0.003) + k * 790) % span) - span / 2;
+        const y = ((k * 463) % (s.size * HH * 2)) + Math.sin(time / 21000 + k * 2) * 90;
+        const w = 520 + (k % 3) * 150;
+        ctx.drawImage(image, x - w / 2, y - w * 0.2, w, w * 0.4);
+        ctx.drawImage(image, x - w * 0.1, y - w * 0.26, w * 0.55, w * 0.26);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Je sauberer die Stadt, desto mehr Vogelschwärme
+    function drawBirds(s, time) {
+      const flocks = s.stats.eco ? Math.max(0, Math.min(4, Math.floor((s.stats.eco.score - 35) / 14))) : 0;
+      const span = s.size * HW * 2 + 600;
+      ctx.strokeStyle = 'rgba(30,38,48,.8)';
+      ctx.lineWidth = 1;
+      for (let f = 0; f < flocks; f++) {
+        const heading = f % 2 ? -1 : 1;
+        const x = heading * (((time * (0.034 + f * 0.006) + f * 1100) % span) - span / 2);
+        const y = ((f * 631 + 200) % (s.size * HH * 2)) + Math.sin(time / 2400 + f) * 40 - 120;
+        for (let b = 0; b < 5; b++) {
+          const bx = x - heading * (b % 3) * 14 - heading * b * 3, by = y + (b - 2) * 7;
+          const flap = Math.sin(time / 130 + b * 1.7 + f) * 2.2;
+          ctx.beginPath();
+          ctx.moveTo(bx - 3.5, by - flap);
+          ctx.lineTo(bx, by);
+          ctx.lineTo(bx + 3.5, by - flap);
+          ctx.stroke();
+        }
+      }
+    }
+
+    /* ---------- Untergrund ---------- */
+    const center = (n, i) => {
+      const x = i % n, y = (i / n) | 0;
+      return [(x - y) * HW, (x + y + 1) * HH];
+    };
+    const lineColor = (line) => (line ? LINE_COLORS[(line - 1) % LINE_COLORS.length] : '#a7b2bd');
+
+    function drawUnderground(s, view, time) {
+      const n = s.size, reach = Sim.BUILDINGS[T.SUBSTATION].transit[1];
+      ctx.fillStyle = 'rgba(14,20,30,.74)';
+      ctx.fillRect(...toWorld(0, 0), width / cam.zoom + 2, height / cam.zoom + 2);
+
+      // Einzugsgebiete fahrender Stationen
+      for (let i = 0; i < s.type.length; i++) {
+        if (s.type[i] !== T.SUBSTATION || !s.active[i]) continue;
+        const [cx, cy] = center(n, i);
+        ctx.fillStyle = 'rgba(90,180,255,.07)';
+        ctx.strokeStyle = 'rgba(150,210,255,.28)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, reach * HW * 1.414, reach * HH * 1.414, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Röhren: erst alle dunklen Ränder, dann alle Farben, damit sie sauber ineinanderlaufen
+      ctx.lineCap = 'round';
+      for (const [extra, colored] of [[5, false], [0, true]]) {
+        for (let i = 0; i < s.tube.length; i++) {
+          if (!s.tube[i]) continue;
+          const [cx, cy] = center(n, i);
+          const x = i % n, y = (i / n) | 0;
+          ctx.strokeStyle = colored ? lineColor(s.line[i]) : '#070b12';
+          ctx.lineWidth = 9 + extra;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + 0.01, cy);
+          for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+            const ax = x + dx, ay = y + dy;
+            if (ax < 0 || ay < 0 || ax >= n || ay >= n || !s.tube[ay * n + ax]) continue;
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(cx + (dx - dy) * HW * 0.5, cy + (dx + dy) * HH * 0.5);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // Züge
+      for (const train of view.metro) {
+        ctx.strokeStyle = '#ffffff';
+        for (const [from, to] of train.cars) {
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo((from[0] - from[1]) * HW, (from[0] + from[1] + 1) * HH);
+          ctx.lineTo((to[0] - to[1]) * HW, (to[0] + to[1] + 1) * HH);
+          ctx.stroke();
+        }
+      }
+      ctx.lineCap = 'butt';
+
+      ctx.font = 'bold 13px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < s.type.length; i++) {
+        if (s.type[i] !== T.SUBSTATION) continue;
+        const [cx, cy] = center(n, i);
+        const works = s.active[i] === 1;
+        const pulse = works ? 0 : Math.sin(time / 220) * 2;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 11 + pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = works ? lineColor(s.line[i]) : '#e8483b';
+        ctx.stroke();
+        ctx.fillStyle = '#14202e';
+        ctx.fillText(works ? 'U' : '!', cx, cy + 0.5);
+        if (works) {
+          ctx.fillStyle = '#eef5ff';
+          ctx.fillText(`U${s.line[i]}`, cx, cy - 20);
+        }
+      }
+      ctx.lineWidth = 1;
     }
 
     function drawCar(cx, cy, car) {
@@ -415,6 +676,11 @@
     function overlayColor(s, i, overlay) {
       const type = s.type[i];
       const heat = (v, rgb) => (v > 0.02 ? `rgba(${rgb},${Math.min(0.85, 0.12 + v * 0.75)})` : null);
+      if (overlay === 'transit') {
+        if (!Sim.isZone(type)) return null;
+        const v = Math.min(1, s.transit[i] / 0.6);
+        return `hsla(${Math.round(v * 130)},75%,48%,.75)`;
+      }
       if (overlay === 'power') {
         const b = Sim.BUILDINGS[type];
         if (b && b.power) return 'rgba(255,255,255,.7)';
@@ -440,7 +706,7 @@
     }
 
     /* ---------- Riesenrad, Züge, Schiffe, Flugzeug ---------- */
-    function drawFerrisWheel(cx, cy, time, turning) {
+    function drawFerrisWheel(cx, cy, time, turning, night) {
       const [hx, hy] = iso(cx, cy, 1.0, -1.0, 52);
       const angle = turning ? time / 2600 : 0.3;
       const radius = 38;
@@ -462,6 +728,12 @@
         const a = angle + (k * Math.PI) / 6;
         ctx.fillStyle = ['#e2483a', '#f2c230', '#2f7fc4', '#3fa264'][k % 4];
         ctx.fillRect(hx + Math.cos(a) * radius * 0.86 - 3, hy + Math.sin(a) * radius - 1, 6, 5);
+        if (night && turning) {
+          ctx.fillStyle = Math.floor(time / 380 + k) % 2 ? '#fff3b0' : '#ff9ad2';
+          for (const part of [1, 0.62]) {
+            ctx.fillRect(hx + Math.cos(a) * radius * 0.86 * part - 1.2, hy + Math.sin(a) * radius * part - 1.2, 2.4, 2.4);
+          }
+        }
       }
       ctx.fillStyle = '#5b636c';
       ctx.beginPath();
@@ -485,7 +757,7 @@
       slab(9, 11, wagon.head ? '#c5372c' : '#e9ebec', wagon.head ? '#8f261e' : '#b9bdc0', wagon.head ? '#d9564a' : '#d3d7da');
     }
 
-    function drawBoat(cx, cy, boat) {
+    function drawBoat(cx, cy, boat, night) {
       const x = cx + boat.dx, y = cy + boat.dy, dir = boat.heading;
       const hx = Math.cos(dir), hy = Math.sin(dir) * 0.5;
       ctx.strokeStyle = 'rgba(225,242,248,.55)';
@@ -502,8 +774,12 @@
         poly([[x, y - 20], [x - 8, y - 3], [x, y - 3]], '#f6f4ea');
         poly([[x + 1, y - 17], [x + 7, y - 3], [x + 1, y - 3]], '#d9d5c8');
       } else {
-        ctx.fillStyle = '#f2f1ea';
+        ctx.fillStyle = night ? '#ffdf93' : '#f2f1ea';
         ctx.fillRect(x - 4, y - 7, 8, 5);
+      }
+      if (night) {
+        ctx.fillStyle = '#ffe7a8';
+        ctx.fillRect(x - 1, y - 22, 2, 2);
       }
       ctx.lineWidth = 1;
     }
@@ -545,12 +821,22 @@
       ctx.translate(-cam.x, -cam.y);
       ctx.lineWidth = 1;
 
-      // Beim Hineinzoomen die Bausteine schärfer neu erzeugen
-      const wantedScale = Math.max(1, Math.min(3, Math.ceil(cam.zoom * dpr)));
-      if (wantedScale !== spriteScale) {
-        spriteScale = wantedScale;
+      // Bausteine feiner zeichnen als nötig: das glättet Kanten. Weit herausgezoomt reicht einfach
+      const sharpness = cam.zoom * dpr;
+      const wantedScale = sharpness < 0.55 ? 1 : Math.max(2, Math.min(3, Math.ceil(sharpness * 1.4)));
+      // Voller Speicher: neu anfangen. Füllt er sich gleich wieder, wird gröber gezeichnet
+      const full = shelf.page >= MAX_PAGES;
+      if (full) {
+        if (performance.now() - lastOverflow < 5000) scaleCap = Math.max(1, spriteScale - 1);
+        lastOverflow = performance.now();
+      } else if (performance.now() - lastOverflow > 60000) scaleCap = 3;
+      const scale = Math.min(scaleCap, wantedScale);
+      if (scale !== spriteScale || full) {
+        spriteScale = scale;
         resetPages();
       }
+      const underground = view.underground;
+      const night = Boolean(view.light.night) && !underground;
 
       const n = s.size;
       const [left, top] = toWorld(0, 0);
@@ -559,7 +845,12 @@
       // Große Gebäude ragen weiter ins Bild
       const nearby = (cx, cy) => cx > left - 280 && cx < right + 280 && cy > top - 150 && cy < bottom + 290;
 
-      landscape.draw(ctx, s);
+      // Ungeklärtes Abwasser färbt Flüsse und Seen trüb
+      landscape.draw(ctx, s, Math.round((s.stats.waterProblem || 0) * 3) / 3);
+      if (night) {
+        ctx.fillStyle = NIGHT_SHADE;
+        ctx.fillRect(left - 2, top - 2, right - left + 4, bottom - top + 4);
+      }
       drawGlints(s, time, visible);
 
       // Sichtbare Kacheln einsammeln, von hinten nach vorne
@@ -570,45 +861,99 @@
           const cx = (x - y) * HW, cy = (sum + 1) * HH;
           const large = Sim.sizeOf(s.type[i]) > 1;
           if (!(large ? nearby(cx, cy) : visible(cx, cy))) continue;
-          const image = spriteFor(s, i);
+          const image = spriteFor(s, i, night);
           const boats = view.boats.get(i);
           if (image || boats || s.burning[i]) items.push({ i, cx, cy, mx: cx + (large ? centerShift(s, i) : 0), image, boats });
         }
       }
 
+      // Vor der Dämmerung schon einige Nachtbilder erzeugen, damit der Wechsel nicht ruckelt
+      if (view.light.prepareNight) {
+        const start = performance.now();
+        for (const { i } of items) {
+          spriteFor(s, i, true);
+          if (performance.now() - start > 5) break;
+        }
+      }
+
       // 1. alles Flache, 2. die Schatten, 3. alles, was in die Höhe ragt
       for (const { image, mx, cy } of items) if (image && image.ground) blit(image.ground, mx, cy);
-      drawShadows(s);
+      drawShadows(s, night ? 0.1 : view.light.shadow);
 
+      const detailed = cam.zoom > 0.55;
+      const littered = s.stats.wasteProblem > 0.15 ? s.stats.wasteProblem : 0;
       for (const { i, image, cx, mx, cy, boats } of items) {
         const type = s.type[i];
-        if (boats) for (const boat of boats) drawBoat(cx, cy, boat);
+        if (boats) for (const boat of boats) drawBoat(cx, cy, boat, night);
         if (image && image.solid) blit(image.solid, mx, cy);
         const lift = s.terrain[i] === TERRAIN.WATER ? 5 : 0;
         const wagons = view.trains.get(i);
         if (wagons) for (const wagon of wagons) drawWagon(cx, cy - lift, wagon);
         if (Sim.isRoad(type)) {
+          const walkers = detailed && view.walkers.get(i);
+          if (walkers) for (const walker of walkers) drawWalker(cx, cy - lift, walker, night);
           const cars = view.cars.get(i);
-          if (cars) for (const car of cars) drawCar(cx, cy - lift, car);
+          if (cars) {
+            for (const car of cars) {
+              drawCar(cx, cy - lift, car);
+              if (night) {
+                ctx.fillStyle = 'rgba(12,22,52,.45)';
+                ctx.beginPath();
+                ctx.ellipse(...iso(cx, cy - lift, car.u, car.v, 3), 5.6, 3.2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                carLights(cx, cy - lift, car);
+              }
+            }
+          }
+        }
+        if (littered && image && (type === T.RES || type === T.COM) && s.level[i] && s.variant[i] % 10 < littered * 7) {
+          drawWaste(cx, cy, s.variant[i]);
         }
         const running = image && !s.work[i];
         if (running && type === T.WIND) {
-          drawRotor(cx, cy, time, s.variant[i]);
+          drawRotor(cx + 1.5, cy - 52.5, time, s.variant[i], night);
+        } else if (image && type === T.OFFSHORE) {
+          ArtEco.OFFSHORE_HUBS.forEach(([u, v, h], k) => {
+            const [x, y] = iso(mx, cy, u, v, h);
+            drawRotor(x + 1, y, time, s.variant[i] + k * 2.1, night);
+          });
         } else if (running && type === T.POLICE && s.powered[i]) {
           // Blaulicht
           ctx.fillStyle = Math.floor(time / 450) % 2 ? '#8fd0ff' : '#2457c4';
           const [x, y] = iso(cx, cy, 0.2, -0.2, 29);
           ctx.fillRect(x - 3, y - 2, 6, 3);
+        } else if (running && night && type === T.STADIUM && s.powered[i]) {
+          // Flutlicht über dem Rasen
+          const [x, y] = iso(mx, cy, 0, 0, 14);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.translate(x, y);
+          ctx.scale(1, 0.55);
+          const beam = ctx.createRadialGradient(0, 0, 4, 0, 0, 74);
+          beam.addColorStop(0, 'rgba(190,215,190,.5)');
+          beam.addColorStop(0.55, 'rgba(170,200,220,.22)');
+          beam.addColorStop(1, 'rgba(170,200,220,0)');
+          ctx.fillStyle = beam;
+          ctx.fillRect(-74, -74, 148, 148);
+          ctx.restore();
         } else if (running && type === T.FUNPARK) {
-          drawFerrisWheel(mx, cy, time, s.powered[i] === 1);
+          drawFerrisWheel(mx, cy, time, s.powered[i] === 1, night);
         } else if (running && type === T.TVTOWER && s.powered[i] && Math.floor(time / 700) % 2) {
           ctx.fillStyle = '#ff5a48';
           ctx.beginPath();
           ctx.arc(mx, cy - 231, 3.4, 0, Math.PI * 2);
           ctx.fill();
         }
-        if (image) {
-          for (const e of image.emitters) smoke(mx + e.x, cy + e.y, time, e.seed + (s.variant[i] % 16) / 16, e.tone, e.size);
+        if (image && image.emitters.length) {
+          // Kraftwerke in Bereitschaft stoßen nichts aus
+          const plant = Sim.BUILDINGS[type] && Sim.BUILDINGS[type].co2 !== undefined;
+          const output = plant ? s.load[Sim.anchorOf(s, i)] : 1;
+          if (output > 0.02) {
+            const faint = (night ? 0.45 : 1) * (0.45 + 0.55 * output);
+            for (const e of image.emitters) {
+              smoke(mx + e.x, cy + e.y, time, e.seed + (s.variant[i] % 16) / 16, e.tone, e.size, faint);
+            }
+          }
         }
         if (s.burning[i]) drawFlames(cx, cy, time, s.variant[i]);
         const b = Sim.BUILDINGS[type];
@@ -618,7 +963,34 @@
 
       if (view.plane) drawPlane(view.plane);
 
-      if (view.overlay !== 'none') {
+      if (!underground && view.overlay === 'none') {
+        drawSmog(s, time, nearby);
+        if (!night) {
+          drawBirds(s, time);
+          drawCloudShadows(s, time, 1);
+        }
+      }
+      // Abend- und Morgenstimmung färben das ganze Bild
+      const tint = view.light.tint;
+      if (tint && !underground && view.overlay === 'none') {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.globalAlpha = tint.alpha;
+        ctx.fillStyle = tint.color;
+        ctx.fillRect(left - 2, top - 2, right - left + 4, bottom - top + 4);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      if (underground) drawUnderground(s, view, time);
+      // Beim Setzen einer Station schimmern die vorhandenen Tunnel durch
+      if (view.tubeHint) {
+        ctx.globalAlpha = 0.55;
+        for (let i = 0; i < s.tube.length; i++) {
+          if (s.tube[i]) diamond(...center(n, i), 0.5, lineColor(s.line[i]));
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      if (view.overlay !== 'none' && !underground) {
         for (let y = 0; y < n; y++) {
           for (let x = 0; x < n; x++) {
             const color = overlayColor(s, y * n + x, view.overlay);
@@ -657,14 +1029,17 @@
     }
 
     /* ---------- Übersichtskarte ---------- */
-    const CATEGORY_COLORS = { traffic: '#8d8f96', utility: '#26262a', service: '#2f5fd0', leisure: '#a6e67c', fun: '#e064c8' };
+    const CATEGORY_COLORS = {
+      traffic: '#8d8f96', subway: '#1560b8', utility: '#26262a', eco: '#35c4a0', service: '#2f5fd0',
+      leisure: '#a6e67c', fun: '#e064c8'
+    };
     const MAP_COLORS = {
       [T.ROAD]: '#55565c', [T.AVENUE]: '#3c3d44', [T.CROSSING]: '#55565c', [T.RAIL]: '#7a5a42',
       [T.RES]: '#3fbf55', [T.COM]: '#3b82e6', [T.IND]: '#e8b012', [T.WIND]: '#ffffff',
       [T.FIRE]: '#d8342a', [T.SCHOOL]: '#f08a1d', [T.HOSPITAL]: '#ff9a94', [T.RUBBLE]: '#7a6f62'
     };
 
-    function drawMinimap(s, mini, overlay) {
+    function drawMinimap(s, mini, overlay, underground) {
       const m = mini.getContext('2d');
       const n = s.size, scale = mini.width / (2 * n);
       m.setTransform(1, 0, 0, 1, 0, 0);
@@ -677,7 +1052,10 @@
           m.fillStyle = s.burning[i] ? '#ff5a00' : MAP_COLORS[type] || (b && CATEGORY_COLORS[b.cat]) || ground[s.terrain[i]];
           const px = (x - y + n) * scale, py = ((x + y) / 2) * scale;
           m.fillRect(px - scale, py, scale * 2, scale * 1.4);
-          if (overlay !== 'none') {
+          if (underground) {
+            m.fillStyle = s.tube[i] ? lineColor(s.line[i]) : 'rgba(10,16,26,.7)';
+            m.fillRect(px - scale, py, scale * 2, scale * 1.4);
+          } else if (overlay !== 'none') {
             const color = overlayColor(s, i, overlay);
             if (color) { m.fillStyle = color; m.fillRect(px - scale, py, scale * 2, scale * 1.4); }
           }
@@ -696,7 +1074,9 @@
       return [px / k - Sim.SIZE * HW, py / k];
     }
 
-    return { cam, resize, draw, drawMinimap, minimapToWorld, tileAt, toWorld, toScreen, centerOn };
+    const memory = () => ({ sprites: sprites.size, pages: pages.length, used: shelf.page + 1, scale: spriteScale });
+
+    return { cam, resize, draw, drawMinimap, minimapToWorld, tileAt, toWorld, toScreen, centerOn, memory };
   }
 
   root.Renderer = { create: createRenderer };

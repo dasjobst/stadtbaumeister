@@ -32,6 +32,7 @@
     const u0 = u - w / 2 - 0.02, u1 = u + w / 2 + 0.02, v0 = v - d / 2 - 0.02, v1 = v + d / 2 + 0.02;
     const top = iso(u, v, z + rise);
     K.castBox(u, v, w * 0.6, d * 0.6, rise * 0.7, z);
+    K.occlude(u, v, w * 0.8, d * 0.8, z, z + rise * 0.7);
     poly([iso(u0, v0, z), iso(u1, v0, z), top], rgb(color, 0.9));
     poly([iso(u0, v0, z), iso(u0, v1, z), top], rgb(color, 1.2));
     poly([iso(u1, v0, z), iso(u1, v1, z), top], rgb(color, 0.7));
@@ -88,6 +89,7 @@
       const t = 0.05 + k * 0.32;
       wallRect(b, 'L', t, t + 0.26, 0.8, 6.4, powered ? '#a9cbd6' : '#3b4752');
       wallRect(b, 'L', t + 0.11, t + 0.14, 0.8, 6.4, '#38424c');
+      if (powered) K.glow(b, 'L', t + 0.01, t + 0.25, 1, 6.2, '#ffe3a1');
     }
     if (accent) wallRect(b, 'L', 0.03, 0.97, 7.2, 9.4, rgb(accent));
   }
@@ -113,6 +115,8 @@
       wallRect(b, doorSide, t - 0.015, t + 0.235, 2.4, 6.6, '#f2efe6');
       wallRect(b, doorSide, t, t + 0.22, 2.9, 6.1, '#46607a');
     }
+    const lit = K.random() < 0.5 ? 0.1 : 0.68;
+    if (K.random() < 0.75) K.glow(b, doorSide, lit, lit + 0.22, 2.9, 6.1, '#ffd684');
     wallRect(b, otherSide, 0.3, 0.7, 2.9, 6.3, rgb([58, 76, 96], otherSide === 'R' ? 0.85 : 1.1));
     gable(u, v, w, d, h, between(6.5, 8.5), roof, wall, axis);
     box(u + (axis === 'u' ? -w * 0.25 : -0.02), v + (axis === 'u' ? -0.02 : -d * 0.25), 0.045, 0.045, 7, pick(BRICK), { z: h + 2, shadow: false });
@@ -207,6 +211,8 @@
       wallRect(b, 'L', 0.55, 0.85, 0, 5.2, '#5a4436');
       wallRect(b, 'L', 0.14, 0.44, 2.2, 5.6, '#46607a');
       for (const t of [0.14, 0.56]) wallRect(b, 'L', t, t + 0.3, 7.6, 11, '#46607a');
+      if ((k + start) % 3) K.glow(b, 'L', k % 2 ? 0.14 : 0.56, k % 2 ? 0.44 : 0.86, 7.6, 11, '#ffd684');
+      if ((k + start) % 2) K.glow(b, 'L', 0.14, 0.44, 2.2, 5.6, '#ffe6ac');
       gable(u, -0.08, 0.2, 0.3, h, 8, pick(TILE_ROOF), wall, 'v');
       bush(u - 0.05, 0.12, 0.7);
     }
@@ -1047,7 +1053,7 @@
       block(-0.06, v, 0.72, 0.2, 6, [190, 222, 214], null, { shadow: false });
       const b = { u: -0.06, v, w: 0.72, d: 0.2 };
       for (let t = 0.08; t < 1; t += 0.12) line(onWall(b, 'L', t, 0), onWall(b, 'L', t, 6), '#f2f6f4', 0.6);
-      gable(-0.06, v, 0.72, 0.2, 6, 6, [168, 214, 214], [194, 226, 218], 'u');
+      gable(-0.06, v, 0.72, 0.2, 6, 6, [168, 214, 214], [194, 226, 218], 'u', { deco: false });
       for (let u = -0.36; u < 0.3; u += 0.1) line(iso(u, v + 0.11, 6), iso(u, v, 12), 'rgba(255,255,255,.7)', 0.6);
     }
     box(0.36, -0.2, 0.15, 0.2, 10, [204, 190, 164]);
@@ -1084,6 +1090,7 @@
       poly([iso(b, v + d / 2, h), iso(b, v - d / 2, h), iso(b, v - d / 2, h + 7), iso(b, v + d / 2, h + 7)], powered ? '#7f9dab' : '#414c56');
       poly([iso(a, v + d / 2, h), iso(b, v + d / 2, h), iso(b, v + d / 2, h + 7)], rgb(color, 0.95));
       line(iso(b, v - d / 2, h + 7), iso(b, v + d / 2, h + 7), 'rgba(255,255,255,.35)', 0.6);
+      K.occlude((a + b) / 2, v, step, d, h, h + 5);
     }
   }
 
