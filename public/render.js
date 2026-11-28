@@ -1,7 +1,7 @@
 /* Stadtbaumeister – setzt Landschaft, Gebäude, Schatten und Bewegtes zum Bild zusammen */
 (function (root) {
   'use strict';
-  const { Sim, Art, Landscape } = root;
+  const { Sim, Art, ArtZones, Landscape } = root;
   const { T, TERRAIN } = Sim;
 
   const HW = 32; // halbe Kachelbreite
@@ -9,8 +9,8 @@
 
   // Größen der Bildbausteine: Breite, Höhe, Lage der Kachelmitte
   const GROUND = { w: 76, h: 54, x: 38, y: 31 };
-  const LOW = { w: 80, h: 104, x: 40, y: 80 };
-  const TALL = { w: 80, h: 172, x: 40, y: 148 };
+  const LOW = { w: 80, h: 108, x: 40, y: 84 };
+  const TALL = { w: 80, h: 180, x: 40, y: 156 };
 
   function createRenderer(canvas) {
     const ctx = canvas.getContext('2d');
@@ -104,10 +104,25 @@
       };
     }
 
+    // Größen für Gebäude mit n × n Feldern; `extra` ist die Höhe über dem Grundstück
+    const HEIGHTS = { [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125 };
+    const groundSize = (n) => (n === 1 ? GROUND : { w: n * 64 + 16, h: n * 32 + 28, x: n * 32 + 8, y: n * 16 + 14 });
+    function solidSize(what) {
+      const n = what.size || 1;
+      if (n === 1) {
+        const tall = (what.kind === 'zone' && what.level >= 4) || (what.kind === 'site' && what.level >= 4) ||
+          (what.kind === 'civic' && (what.type === T.COAL || what.type === T.WIND));
+        return tall ? TALL : LOW;
+      }
+      const above = (HEIGHTS[what.type] || 100) + n * 16;
+      return { w: n * 64 + 24, h: above + n * 16 + 16, x: n * 32 + 12, y: above };
+    }
+
     function buildSprite(what) {
-      const tall = (what.kind === 'zone' && what.level === 3) || (what.kind === 'service' && (what.type === T.COAL || what.type === T.WIND));
-      const ground = drawingBoard('ground', GROUND);
-      const solid = drawingBoard(tall ? 'tall' : 'low', tall ? TALL : LOW);
+      const size = solidSize(what);
+      const flatSize = groundSize(what.size || 1);
+      const ground = drawingBoard(`g${flatSize.w}`, flatSize);
+      const solid = drawingBoard(`s${size.w}x${size.h}`, size);
       const target = { ground: ground.context, solid: solid.context, shadows: [], emitters: [] };
       Art.paint(target, what);
 
@@ -138,34 +153,74 @@
 
     const blit = (p, cx, cy) => ctx.drawImage(p.page, p.sx, p.sy, p.sw, p.sh, cx + p.dx, cy + p.dy, p.dw, p.dh);
 
-    // Welche der vier Nachbarfelder sind Straße? (als Bitmuster)
-    function roadLinks(s, i) {
+    // Welche der vier Nachbarfelder passen? (als Bitmuster)
+    function links(s, i, test) {
       const n = s.size, x = i % n, y = (i / n) | 0;
-      const road = (ax, ay) => ax >= 0 && ay >= 0 && ax < n && ay < n && s.type[ay * n + ax] === T.ROAD;
-      return (road(x + 1, y) ? 1 : 0) | (road(x - 1, y) ? 2 : 0) | (road(x, y + 1) ? 4 : 0) | (road(x, y - 1) ? 8 : 0);
+      const fits = (ax, ay) => ax >= 0 && ay >= 0 && ax < n && ay < n && test(s.type[ay * n + ax]);
+      return (fits(x + 1, y) ? 1 : 0) | (fits(x - 1, y) ? 2 : 0) | (fits(x, y + 1) ? 4 : 0) | (fits(x, y - 1) ? 8 : 0);
+    }
+    const toRail = (t) => Sim.isRail(t) || t === T.STATION;
+
+    // Gehört das Feld zu einem 2 × 2 großen Straßenstück?
+    function inBlock(s, i) {
+      const n = s.size, x = i % n, y = (i / n) | 0;
+      const road = (ax, ay) => ax >= 0 && ay >= 0 && ax < n && ay < n && Sim.isRoad(s.type[ay * n + ax]);
+      return [-1, 1].some((dx) => [-1, 1].some((dy) => road(x + dx, y) && road(x, y + dy) && road(x + dx, y + dy)));
     }
 
-    // Was steht auf dieser Kachel?
+    /*
+     * Was wird beim Zeichnen von Kachel i gemalt? Große Gebäude werden nur einmal gezeichnet:
+     * beim Feld rechts oben, weil dann die Reihenfolge zu allen Nachbarn stimmt.
+     */
     function spriteFor(s, i) {
       const type = s.type[i], variant = s.variant[i] & 7;
       if (type === T.NONE) {
         return s.terrain[i] === TERRAIN.FOREST ? sprite(`f${variant}`, { kind: 'forest', variant }) : null;
       }
-      if (type === T.ROAD) {
-        const links = roadLinks(s, i), bridge = s.terrain[i] === TERRAIN.WATER;
+      const bridge = s.terrain[i] === TERRAIN.WATER, wet = bridge ? 1 : 0;
+      if (type === T.ROAD || type === T.AVENUE) {
+        const joined = links(s, i, Sim.isRoad), avenue = type === T.AVENUE;
         const wear = s.variant[i] & 3;
-        return sprite(`r${links}.${bridge ? 1 : 0}.${wear}`, { kind: 'road', links, bridge, variant: wear });
+        // Mehrspurig nebeneinander gebaute Straßen bekommen keine Zebrastreifen auf jedem Feld
+        const wide = inBlock(s, i);
+        return sprite(`r${joined}.${wet}.${wear}.${type}.${wide ? 1 : 0}`,
+          { kind: 'road', links: joined, bridge, avenue, wide, variant: wear });
+      }
+      if (type === T.RAIL) {
+        // Nur wo das Gleis endet, führt es in den Bahnhof; vorbeiführende Strecken bleiben gerade
+        let joined = links(s, i, Sim.isRail);
+        if ([1, 2, 4, 8].filter((bit) => joined & bit).length < 2) joined = links(s, i, toRail);
+        return sprite(`t${joined}.${wet}`, { kind: 'rail', links: joined, bridge, variant: 0 });
+      }
+      if (type === T.CROSSING) {
+        let rails = links(s, i, toRail), road = links(s, i, Sim.isRoad);
+        if (!rails) rails = road & 3 ? 12 : 3;
+        else rails = rails & 3 && !(road & 3 && !(road & 12)) ? 3 : 12;
+        if (!road) road = rails === 3 ? 12 : 3;
+        else road = rails === 3 ? (road & 12) || 12 : (road & 3) || 3;
+        return sprite(`c${road}.${rails}.${wet}`, { kind: 'crossing', links: road, railLinks: rails, bridge, variant: 0 });
       }
       if (Sim.isZone(type)) {
         const level = s.level[i], powered = s.powered[i] === 1;
-        const kind = level ? variant : 0;
-        return sprite(`z${type}.${level}.${kind}.${powered ? 1 : 0}`, { kind: 'zone', type, level, variant: kind, powered });
+        if (!level) return sprite(`e${type}`, { kind: 'zone', type, level: 0, variant: 0 });
+        if (s.work[i]) {
+          return sprite(`b${level}.${variant & 3}`, { kind: 'site', level, size: 1, variant: variant & 3 });
+        }
+        const look = ArtZones.resolve(type, level, s.style[i]);
+        return sprite(`z${type}.${level}.${look.design}.${look.color}.${powered ? 1 : 0}`,
+          { kind: 'zone', type, level, design: look.design, variant: look.color, powered });
       }
-      if (type === T.PARK) return sprite(`p${variant}`, { kind: 'park', variant });
       if (type === T.RUBBLE) return sprite(`x${variant}`, { kind: 'rubble', variant });
+      const size = Sim.sizeOf(type);
+      if (size > 1 && s.part[i] !== size - 1) return null;
+      if (s.work[i]) return sprite(`B${size}`, { kind: 'site', level: 3, size, variant: 0 });
       const powered = s.powered[i] === 1;
-      return sprite(`s${type}.${powered ? 1 : 0}`, { kind: 'service', type, variant: 0, powered });
+      const look = type === T.PARK ? variant : 0;
+      return sprite(`k${type}.${look}.${powered ? 1 : 0}`, { kind: 'civic', type, size, variant: look, powered });
     }
+
+    // Waagerechter Versatz vom Zeichenfeld zur Mitte des Grundstücks
+    const centerShift = (s, i) => (s.part[i] || Sim.sizeOf(s.type[i]) > 1 ? -(Sim.sizeOf(s.type[i]) - 1) * HW : 0);
 
     /* ---------- Schatten ---------- */
     // Alle Schatten liegen in einem eigenen Bild. Es wird nur neu gezeichnet, wenn sich
@@ -181,7 +236,8 @@
     function updateShadows(s) {
       let hash = s.seed | 0;
       for (let i = 0; i < s.type.length; i++) {
-        hash = (Math.imul(hash, 31) + s.type[i] * 64 + s.level[i] * 8 + s.terrain[i] * 2) | 0;
+        const state = s.type[i] * 256 + s.level[i] * 32 + s.terrain[i] * 8 + (s.work[i] ? 4 : 0);
+        hash = (Math.imul(hash, 31) + state + s.style[i] * 65536) | 0;
       }
       if (hash === shadeKey) return;
       shadeKey = hash;
@@ -193,7 +249,7 @@
         const image = spriteFor(s, i);
         if (!image || !image.shadow) continue;
         const x = i % n, y = (i / n) | 0;
-        place.e = (x - y) * HW;
+        place.e = (x - y) * HW + centerShift(s, i);
         place.f = (x + y + 1) * HH;
         all.addPath(image.shadow, place);
       }
@@ -354,24 +410,127 @@
       });
     }
 
+    const OVERLAY_COVER = { police: 'police', fire: 'fire', school: 'school', hospital: 'hospital' };
+
     function overlayColor(s, i, overlay) {
       const type = s.type[i];
       const heat = (v, rgb) => (v > 0.02 ? `rgba(${rgb},${Math.min(0.85, 0.12 + v * 0.75)})` : null);
       if (overlay === 'power') {
-        if (type === T.NONE || type === T.RUBBLE || type === T.ROAD || type === T.PARK) return null;
-        if (Sim.BUILDINGS[type].power) return 'rgba(255,255,255,.7)';
+        const b = Sim.BUILDINGS[type];
+        if (b && b.power) return 'rgba(255,255,255,.7)';
+        if (!Sim.isZone(type) && !(b && b.use)) return null;
         return s.powered[i] ? 'rgba(60,220,90,.65)' : 'rgba(230,50,40,.75)';
+      }
+      if (overlay === 'traffic') {
+        if (!Sim.isRoad(type)) return null;
+        const load = Math.min(1.6, s.traffic[i]);
+        return `hsla(${Math.max(0, 120 - load * 90)},85%,48%,.85)`;
       }
       if (s.terrain[i] === TERRAIN.WATER) return null;
       if (overlay === 'pollution') return heat(s.pollution[i], '120,60,20');
       if (overlay === 'crime') return heat(s.crime[i], '200,20,60');
+      if (overlay === 'leisure') return `rgba(190,70,220,${0.08 + s.leisure[i] * 0.6})`;
       if (overlay === 'value') {
         const v = s.value[i];
         return `rgba(${Math.round(255 * (1 - v))},${Math.round(80 + 170 * v)},60,.6)`;
       }
-      const cover = overlay === 'police' ? s.police : overlay === 'fire' ? s.fire : overlay === 'school' ? s.school : null;
-      if (cover) return cover[i] ? 'rgba(90,150,255,.45)' : 'rgba(20,20,30,.3)';
+      const cover = OVERLAY_COVER[overlay];
+      if (cover) return s[cover][i] ? 'rgba(90,150,255,.45)' : 'rgba(20,20,30,.3)';
       return null;
+    }
+
+    /* ---------- Riesenrad, Züge, Schiffe, Flugzeug ---------- */
+    function drawFerrisWheel(cx, cy, time, turning) {
+      const [hx, hy] = iso(cx, cy, 1.0, -1.0, 52);
+      const angle = turning ? time / 2600 : 0.3;
+      const radius = 38;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#e8ebee';
+      ctx.beginPath();
+      ctx.ellipse(hx, hy, radius * 0.86, radius, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = '#aeb6be';
+      ctx.beginPath();
+      for (let k = 0; k < 12; k++) {
+        const a = angle + (k * Math.PI) / 6;
+        ctx.moveTo(hx, hy);
+        ctx.lineTo(hx + Math.cos(a) * radius * 0.86, hy + Math.sin(a) * radius);
+      }
+      ctx.stroke();
+      for (let k = 0; k < 12; k++) {
+        const a = angle + (k * Math.PI) / 6;
+        ctx.fillStyle = ['#e2483a', '#f2c230', '#2f7fc4', '#3fa264'][k % 4];
+        ctx.fillRect(hx + Math.cos(a) * radius * 0.86 - 3, hy + Math.sin(a) * radius - 1, 6, 5);
+      }
+      ctx.fillStyle = '#5b636c';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 1;
+    }
+
+    function drawWagon(cx, cy, wagon) {
+      const length = 0.4, side = 0.17;
+      const wu = wagon.alongU ? length : side, wv = wagon.alongU ? side : length;
+      const u0 = wagon.u - wu / 2, u1 = wagon.u + wu / 2, v0 = wagon.v - wv / 2, v1 = wagon.v + wv / 2;
+      const slab = (z0, z1, left, right, top) => {
+        poly([iso(cx, cy, u0, v1, z0), iso(cx, cy, u1, v1, z0), iso(cx, cy, u1, v1, z1), iso(cx, cy, u0, v1, z1)], left);
+        poly([iso(cx, cy, u1, v1, z0), iso(cx, cy, u1, v0, z0), iso(cx, cy, u1, v0, z1), iso(cx, cy, u1, v1, z1)], right);
+        if (top) poly([iso(cx, cy, u0, v0, z1), iso(cx, cy, u1, v0, z1), iso(cx, cy, u1, v1, z1), iso(cx, cy, u0, v1, z1)], top);
+      };
+      slab(1, 4, '#3a3d42', '#2c2f33');
+      slab(4, 6, wagon.head ? '#c5372c' : '#e9ebec', wagon.head ? '#8f261e' : '#b9bdc0');
+      slab(6, 9, '#4d6b80', '#38505f');
+      slab(9, 11, wagon.head ? '#c5372c' : '#e9ebec', wagon.head ? '#8f261e' : '#b9bdc0', wagon.head ? '#d9564a' : '#d3d7da');
+    }
+
+    function drawBoat(cx, cy, boat) {
+      const x = cx + boat.dx, y = cy + boat.dy, dir = boat.heading;
+      const hx = Math.cos(dir), hy = Math.sin(dir) * 0.5;
+      ctx.strokeStyle = 'rgba(225,242,248,.55)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x - hx * 9 - hy * 3, y - hy * 9 + hx * 1.5);
+      ctx.lineTo(x - hx * 24 - hy * 12, y - hy * 24 + hx * 6);
+      ctx.moveTo(x - hx * 9 + hy * 3, y - hy * 9 - hx * 1.5);
+      ctx.lineTo(x - hx * 24 + hy * 12, y - hy * 24 - hx * 6);
+      ctx.stroke();
+      poly([[x + hx * 11, y + hy * 11], [x + hy * 8, y - hx * 4], [x - hx * 9 + hy * 5, y - hy * 9 - hx * 2.5],
+        [x - hx * 9 - hy * 5, y - hy * 9 + hx * 2.5], [x - hy * 8, y + hx * 4]], boat.hull);
+      if (boat.sail) {
+        poly([[x, y - 20], [x - 8, y - 3], [x, y - 3]], '#f6f4ea');
+        poly([[x + 1, y - 17], [x + 7, y - 3], [x + 1, y - 3]], '#d9d5c8');
+      } else {
+        ctx.fillStyle = '#f2f1ea';
+        ctx.fillRect(x - 4, y - 7, 8, 5);
+      }
+      ctx.lineWidth = 1;
+    }
+
+    function drawPlane(plane) {
+      const { x, y, height: up, angle } = plane;
+      const point = (f, r, z = 0) => [
+        x + Math.cos(angle) * f - Math.sin(angle) * r,
+        y - up + (Math.sin(angle) * f + Math.cos(angle) * r) * 0.5 - z
+      ];
+      // Schatten am Boden
+      ctx.fillStyle = 'rgba(14,26,42,.22)';
+      ctx.beginPath();
+      ctx.ellipse(x + up * 0.45, y + 6, 26, 8, Math.atan(Math.tan(angle) * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      poly([point(6, 0), point(-8, -30), point(-14, -30), point(-6, 0)], '#d3d8de');
+      ctx.strokeStyle = '#f3f4f6';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(...point(-22, 0));
+      ctx.lineTo(...point(22, 0));
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = 1;
+      poly([point(6, 0), point(-8, 30), point(-14, 30), point(-6, 0)], '#eceff2');
+      poly([point(-18, 0), point(-25, 0, 13), point(-20, 0, 13), point(-11, 0)], '#2c5f9e');
     }
 
     /* ---------- Gesamtbild ---------- */
@@ -397,6 +556,8 @@
       const [left, top] = toWorld(0, 0);
       const [right, bottom] = toWorld(width, height);
       const visible = (cx, cy) => cx > left - 76 && cx < right + 44 && cy > top - 30 && cy < bottom + 150;
+      // Große Gebäude ragen weiter ins Bild
+      const nearby = (cx, cy) => cx > left - 280 && cx < right + 280 && cy > top - 150 && cy < bottom + 290;
 
       landscape.draw(ctx, s);
       drawGlints(s, time, visible);
@@ -407,40 +568,55 @@
         for (let x = Math.max(0, sum - n + 1); x <= Math.min(n - 1, sum); x++) {
           const y = sum - x, i = y * n + x;
           const cx = (x - y) * HW, cy = (sum + 1) * HH;
-          if (!visible(cx, cy)) continue;
+          const large = Sim.sizeOf(s.type[i]) > 1;
+          if (!(large ? nearby(cx, cy) : visible(cx, cy))) continue;
           const image = spriteFor(s, i);
-          if (image || s.burning[i]) items.push({ i, cx, cy, image });
+          const boats = view.boats.get(i);
+          if (image || boats || s.burning[i]) items.push({ i, cx, cy, mx: cx + (large ? centerShift(s, i) : 0), image, boats });
         }
       }
 
       // 1. alles Flache, 2. die Schatten, 3. alles, was in die Höhe ragt
-      for (const { image, cx, cy } of items) if (image && image.ground) blit(image.ground, cx, cy);
+      for (const { image, mx, cy } of items) if (image && image.ground) blit(image.ground, mx, cy);
       drawShadows(s);
 
-      for (const { i, image, cx, cy } of items) {
+      for (const { i, image, cx, mx, cy, boats } of items) {
         const type = s.type[i];
-        if (image && image.solid) blit(image.solid, cx, cy);
-        if (type === T.ROAD) {
+        if (boats) for (const boat of boats) drawBoat(cx, cy, boat);
+        if (image && image.solid) blit(image.solid, mx, cy);
+        const lift = s.terrain[i] === TERRAIN.WATER ? 5 : 0;
+        const wagons = view.trains.get(i);
+        if (wagons) for (const wagon of wagons) drawWagon(cx, cy - lift, wagon);
+        if (Sim.isRoad(type)) {
           const cars = view.cars.get(i);
-          if (cars) {
-            const lift = s.terrain[i] === TERRAIN.WATER ? 5 : 0;
-            for (const car of cars) drawCar(cx, cy - lift, car);
-          }
-        } else if (type === T.WIND) {
+          if (cars) for (const car of cars) drawCar(cx, cy - lift, car);
+        }
+        const running = image && !s.work[i];
+        if (running && type === T.WIND) {
           drawRotor(cx, cy, time, s.variant[i]);
-        } else if (type === T.POLICE && s.powered[i]) {
+        } else if (running && type === T.POLICE && s.powered[i]) {
           // Blaulicht
           ctx.fillStyle = Math.floor(time / 450) % 2 ? '#8fd0ff' : '#2457c4';
           const [x, y] = iso(cx, cy, 0.2, -0.2, 29);
           ctx.fillRect(x - 3, y - 2, 6, 3);
+        } else if (running && type === T.FUNPARK) {
+          drawFerrisWheel(mx, cy, time, s.powered[i] === 1);
+        } else if (running && type === T.TVTOWER && s.powered[i] && Math.floor(time / 700) % 2) {
+          ctx.fillStyle = '#ff5a48';
+          ctx.beginPath();
+          ctx.arc(mx, cy - 231, 3.4, 0, Math.PI * 2);
+          ctx.fill();
         }
         if (image) {
-          for (const e of image.emitters) smoke(cx + e.x, cy + e.y, time, e.seed + (s.variant[i] % 16) / 16, e.tone, e.size);
+          for (const e of image.emitters) smoke(mx + e.x, cy + e.y, time, e.seed + (s.variant[i] % 16) / 16, e.tone, e.size);
         }
         if (s.burning[i]) drawFlames(cx, cy, time, s.variant[i]);
-        const needsPower = Sim.isZone(type) || type === T.POLICE || type === T.FIRE || type === T.SCHOOL;
-        if (needsPower && !s.powered[i] && !s.burning[i]) drawNoPower(cx, cy, time);
+        const b = Sim.BUILDINGS[type];
+        const needsPower = Sim.isZone(type) || Boolean(b && b.use && image);
+        if (needsPower && !s.powered[i] && !s.burning[i]) drawNoPower(mx, cy, time);
       }
+
+      if (view.plane) drawPlane(view.plane);
 
       if (view.overlay !== 'none') {
         for (let y = 0; y < n; y++) {
@@ -453,12 +629,12 @@
         }
       }
 
-      // Einzugsbereich beim Platzieren von Wachen und Schulen
+      // Einzugsbereich beim Platzieren von Gebäuden mit Reichweite
       if (view.radius) {
         const { x, y, r } = view.radius;
         ctx.fillStyle = 'rgba(120,180,255,.22)';
-        for (let ty = Math.max(0, y - r); ty <= Math.min(n - 1, y + r); ty++) {
-          for (let tx = Math.max(0, x - r); tx <= Math.min(n - 1, x + r); tx++) {
+        for (let ty = Math.max(0, Math.ceil(y - r - 0.5)); ty <= Math.min(n - 1, y + r + 0.5); ty++) {
+          for (let tx = Math.max(0, Math.ceil(x - r - 0.5)); tx <= Math.min(n - 1, x + r + 0.5); tx++) {
             if (Math.hypot(tx - x, ty - y) <= r + 0.5) diamond((tx - ty) * HW, (tx + ty + 1) * HH, 1, ctx.fillStyle);
           }
         }
@@ -481,21 +657,24 @@
     }
 
     /* ---------- Übersichtskarte ---------- */
+    const CATEGORY_COLORS = { traffic: '#8d8f96', utility: '#26262a', service: '#2f5fd0', leisure: '#a6e67c', fun: '#e064c8' };
+    const MAP_COLORS = {
+      [T.ROAD]: '#55565c', [T.AVENUE]: '#3c3d44', [T.CROSSING]: '#55565c', [T.RAIL]: '#7a5a42',
+      [T.RES]: '#3fbf55', [T.COM]: '#3b82e6', [T.IND]: '#e8b012', [T.WIND]: '#ffffff',
+      [T.FIRE]: '#d8342a', [T.SCHOOL]: '#f08a1d', [T.HOSPITAL]: '#ff9a94', [T.RUBBLE]: '#7a6f62'
+    };
+
     function drawMinimap(s, mini, overlay) {
       const m = mini.getContext('2d');
       const n = s.size, scale = mini.width / (2 * n);
       m.setTransform(1, 0, 0, 1, 0, 0);
       m.clearRect(0, 0, mini.width, mini.height);
-      const colors = {
-        [T.ROAD]: '#55565c', [T.RES]: '#3fbf55', [T.COM]: '#3b82e6', [T.IND]: '#e8b012',
-        [T.COAL]: '#26262a', [T.WIND]: '#ffffff', [T.POLICE]: '#1e3f99', [T.FIRE]: '#d8342a',
-        [T.SCHOOL]: '#f08a1d', [T.PARK]: '#a6e67c', [T.RUBBLE]: '#7a6f62'
-      };
       const ground = ['#6c8a42', '#39688a', '#46622f'];
       for (let y = 0; y < n; y++) {
         for (let x = 0; x < n; x++) {
           const i = y * n + x;
-          m.fillStyle = s.burning[i] ? '#ff5a00' : colors[s.type[i]] || ground[s.terrain[i]];
+          const type = s.type[i], b = Sim.BUILDINGS[type];
+          m.fillStyle = s.burning[i] ? '#ff5a00' : MAP_COLORS[type] || (b && CATEGORY_COLORS[b.cat]) || ground[s.terrain[i]];
           const px = (x - y + n) * scale, py = ((x + y) / 2) * scale;
           m.fillRect(px - scale, py, scale * 2, scale * 1.4);
           if (overlay !== 'none') {

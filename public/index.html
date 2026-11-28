@@ -12,7 +12,12 @@
   <header id="topbar" class="panel">
     <div class="stat"><span class="label">Datum</span><b id="date">–</b></div>
     <div class="stat"><span class="label">Kasse</span><b id="money">–</b><small id="balance"></small></div>
-    <div class="stat"><span class="label">Einwohner</span><b id="pop">0</b><small id="rank"></small></div>
+    <div class="stat"><span class="label">Einwohner</span><b id="pop">0</b></div>
+    <button id="rankButton" class="level" type="button" title="Alle Stadtstufen ansehen">
+      <span id="rank"></span>
+      <span class="progress"><i id="rankBar"></i></span>
+      <small id="rankNext"></small>
+    </button>
     <div class="stat"><span class="label">Zufriedenheit</span><b id="happy">–</b></div>
     <div class="stat"><span class="label">Strom</span><b id="power">–</b></div>
     <div class="stat demand" title="Nachfrage: Wohnen, Gewerbe, Industrie">
@@ -38,6 +43,7 @@
   </header>
 
   <nav id="tools" class="panel" aria-label="Werkzeuge"></nav>
+  <div id="flyout" class="panel" aria-label="Gebäude" hidden></div>
 
   <aside id="side" class="panel">
     <canvas id="minimap" width="224" height="116" aria-label="Übersichtskarte"></canvas>
@@ -45,12 +51,15 @@
     <select id="overlay">
       <option value="none">Normal</option>
       <option value="power">Strom</option>
+      <option value="traffic">Verkehr</option>
+      <option value="leisure">Freizeit</option>
       <option value="pollution">Verschmutzung</option>
       <option value="value">Bodenwert</option>
       <option value="crime">Kriminalität</option>
       <option value="police">Polizei-Reichweite</option>
       <option value="fire">Feuerwehr-Reichweite</option>
       <option value="school">Schul-Reichweite</option>
+      <option value="hospital">Krankenhaus-Reichweite</option>
     </select>
   </aside>
 
@@ -71,13 +80,15 @@
         <li><b>Kraftwerk</b> an die Straße setzen. Strom fließt über Straßen, Zonen und Gebäude und überbrückt ein freies Feld.</li>
         <li><b>Wohngebiet</b>, <b>Industrie</b> und später <b>Gewerbe</b> ausweisen – höchstens 2 Felder von einer Straße entfernt.</li>
         <li>Zeit laufen lassen. Die Balken oben zeigen, was gerade gefragt ist.</li>
+        <li>Mit den Einwohnern steigt die <b>Stadtstufe</b>. Sie schaltet neue Gebäude frei.</li>
       </ol>
-      <p>Schulen, Parks, Polizei und Wasserlage lassen die Häuser höher wachsen. Schmutz vertreibt die Leute.</p>
+      <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Alleen und Bahnhöfe.</p>
       <p class="keys">
         Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
         Zoom: Mausrad · Pause: Leertaste · Werkzeug ablegen: Esc
       </p>
       <label class="check"><input type="checkbox" id="disasters" checked> Brände können ausbrechen</label>
+      <label class="check"><input type="checkbox" id="sandbox"> Freies Bauen: alle Gebäude sofort freischalten</label>
       <div class="buttons">
         <button id="continueButton" class="primary">Weiterspielen</button>
         <button id="newButton">Neue Stadt</button>
@@ -114,6 +125,24 @@
     </div>
   </div>
 
+  <div id="levels" class="modal" hidden>
+    <div class="box panel" role="dialog" aria-labelledby="levelsTitle">
+      <h2 id="levelsTitle">Stadtstufen</h2>
+      <ol id="levelList"></ol>
+      <button id="levelsClose" class="primary">Schließen</button>
+    </div>
+  </div>
+
+  <div id="levelUp" class="modal" hidden>
+    <div class="box panel" role="alertdialog" aria-labelledby="levelUpTitle">
+      <h2 id="levelUpTitle"></h2>
+      <p id="levelUpText"></p>
+      <h3>Neu freigeschaltet</h3>
+      <ul id="levelUpList"></ul>
+      <button id="levelUpClose" class="primary">Weiterbauen</button>
+    </div>
+  </div>
+
   <div id="choice" class="modal" hidden>
     <div class="box panel" role="alertdialog" aria-labelledby="choiceTitle">
       <h2 id="choiceTitle"></h2>
@@ -136,8 +165,11 @@
   <script src="sim.js"></script>
   <script src="cloud.js"></script>
   <script src="art.js"></script>
+  <script src="art-zones.js"></script>
+  <script src="art-civic.js"></script>
   <script src="landscape.js"></script>
   <script src="render.js"></script>
+  <script src="vehicles.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

@@ -411,265 +411,6 @@
     ctx.fillText(style.letter, x, y + 0.5);
   }
 
-  /* ---------- Wohnen ---------- */
-  function cottage(u, v, w, d, axis) {
-    const wall = pick(random() < 0.3 ? BRICK : PLASTER);
-    const roof = pick(TILE_ROOF);
-    const h = between(8, 10);
-    box(u, v, w, d, h, wall);
-    const b = { u, v, w, d, h };
-    const doorSide = axis === 'u' ? 'L' : 'R';
-    const otherSide = axis === 'u' ? 'R' : 'L';
-    wallRect(b, doorSide, 0.42, 0.58, 0, 5.4, rgb(pick([[104, 66, 44], [58, 82, 96], [110, 40, 34]])));
-    for (const t of [0.1, 0.68]) {
-      wallRect(b, doorSide, t - 0.015, t + 0.235, 2.4, 6.6, '#f2efe6');
-      wallRect(b, doorSide, t, t + 0.22, 2.9, 6.1, '#46607a');
-    }
-    wallRect(b, otherSide, 0.3, 0.7, 2.9, 6.3, rgb([58, 76, 96], otherSide === 'R' ? 0.85 : 1.1));
-    gable(u, v, w, d, h, between(6.5, 8.5), roof, wall, axis);
-    box(u + (axis === 'u' ? -w * 0.25 : -0.02), v + (axis === 'u' ? -0.02 : -d * 0.25), 0.045, 0.045, 7, pick(BRICK), { z: h + 2, shadow: false });
-  }
-
-  function houses() {
-    lot('#6f9143', 0.47);
-    speckle(60, ['#5f8238', '#82a350', '#97ab5c']);
-    patch(-0.47, 0.04, 0.47, 0.11, '#b7ad99');          // Gartenweg
-    patch(0.2, 0.11, 0.34, 0.47, '#9d9992');            // Einfahrt
-    patch(-0.4, 0.34, -0.1, 0.44, '#8c6f4a');           // Beet
-    speckle(14, ['#d96f6f', '#e8d35e', '#ffffff'], 0.4, 1.2);
-    raised();
-    hedge(-0.45, -0.45, 0.45, -0.45, 12);
-    const aw = between(0.3, 0.36), ad = between(0.24, 0.28);
-    cottage(-0.2, -0.2, aw, ad, 'u');
-    tree(between(0.24, 0.34), between(-0.32, -0.2), between(0.75, 0.95));
-    if (random() < 0.6) tree(-0.36, 0.2, between(0.6, 0.8));
-    cottage(0.06, 0.24, between(0.22, 0.26), between(0.28, 0.32), 'v');
-    if (random() < 0.7) car(0.27, 0.37, false);
-    hedge(0.46, -0.4, 0.46, 0.02, 5);
-  }
-
-  function apartments(powered) {
-    lot('#7a9150', 0.47);
-    patch(-0.47, 0.2, 0.47, 0.47, '#aaa597');
-    patch(-0.08, -0.05, 0.14, 0.47, '#bdb7a6');
-    speckle(40, ['#66853f', '#8ea45a']);
-    raised();
-    const wall = pick(random() < 0.5 ? BRICK : PLASTER);
-    const roof = pick(TILE_ROOF);
-    const h = 23 + Math.floor(between(0, 7));
-    const glazing = { floors: 4, columns: 4, powered, frame: [232, 228, 216] };
-    // hinterer Flügel
-    block(-0.04, -0.27, 0.78, 0.3, h, wall, glazing);
-    if (random() < 0.6) gable(-0.04, -0.27, 0.78, 0.3, h, 8, roof, wall, 'u');
-    else {
-      box(-0.04, -0.27, 0.72, 0.25, 1.6, FLAT_ROOF, { z: h, shadow: false });
-      box(0.14, -0.28, 0.13, 0.1, 4, CONCRETE[1], { z: h + 1.6 });
-    }
-    // seitlicher Flügel
-    const side = h - Math.floor(between(3, 8));
-    block(-0.3, 0.1, 0.26, 0.42, side, wall, { floors: 3, columns: 3, powered, frame: [232, 228, 216] });
-    box(-0.3, 0.1, 0.22, 0.38, 1.4, FLAT_ROOF, { z: side, shadow: false });
-    const b = { u: -0.04, v: -0.27, w: 0.78, d: 0.3 };
-    for (let floor = 1; floor < 4; floor++) {
-      for (const t of [0.5, 0.76]) wallRect(b, 'L', t, t + 0.17, floor * (h / 4) - 0.8, floor * (h / 4) + 1.6, 'rgba(240,238,230,.88)');
-    }
-    wallRect(b, 'L', 0.38, 0.47, 0, 6, '#4a3a30');
-    tree(0.26, 0.04, 0.85);
-    tree(0.34, 0.2, 0.65);
-    hedge(-0.12, 0.45, -0.42, 0.45, 6);
-    car(0.28, 0.36, true);
-    if (random() < 0.6) car(0.28, 0.25, true);
-  }
-
-  function residentialTower(powered) {
-    lot('#aca797', 0.47);
-    patch(-0.45, 0.28, -0.1, 0.45, '#6f8c46');
-    patch(0.3, -0.45, 0.45, 0.1, '#6f8c46');
-    raised();
-    const wall = pick([...PLASTER, ...CONCRETE, ...BRICK]);
-    const h = 54 + Math.floor(between(0, 26));
-    const floors = Math.round(h / 6);
-    block(0, 0, 0.7, 0.66, 8, CONCRETE[1], { floors: 1, columns: 5, powered, wide: 0.82, tall: 0.7 });
-    block(-0.05, -0.05, 0.56, 0.5, h - 8, wall, { floors, columns: 4, powered, wide: 0.52 }, { z: 8 });
-    const b = { u: -0.05, v: -0.05, w: 0.56, d: 0.5 };
-    const balcony = random() < 0.5 ? [236, 234, 226] : [110, 124, 132];
-    for (let f = 1; f < floors; f++) {
-      const z = 8 + f * ((h - 8) / floors);
-      wallRect(b, 'L', 0.3, 0.7, z - 1.1, z + 1.2, rgb(balcony, 1, 0.92));
-      line(onWall(b, 'R', 0, z), onWall(b, 'R', 1, z), 'rgba(0,0,0,.18)', 0.5);
-    }
-    box(-0.05, -0.05, 0.5, 0.44, 1.8, FLAT_ROOF, { z: h, shadow: false });
-    box(-0.12, -0.1, 0.2, 0.18, 6, wall, { z: h + 1.8 });
-    cylinder(0.08, 0.06, 0.05, 5, [150, 118, 90], { z: h + 3, shadow: false });
-    if (random() < 0.5) line(iso(-0.12, -0.1, h + 8), iso(-0.12, -0.1, h + 19), '#59606a', 0.8);
-    bush(-0.36, 0.36);
-    tree(0.38, -0.3, 0.7);
-    tree(-0.2, 0.4, 0.6);
-  }
-
-  /* ---------- Gewerbe ---------- */
-  function shops(powered) {
-    lot('#a9a496', 0.47);
-    parkingBays(-0.45, 0.2, 0.45, 0.45, 6);
-    raised();
-    const wall = pick(random() < 0.5 ? BRICK : PLASTER);
-    const accent = pick([[168, 48, 42], [38, 104, 148], [196, 128, 28], [52, 120, 80], [92, 62, 112]]);
-    const h = 12 + Math.floor(between(0, 4));
-    block(-0.03, -0.14, 0.76, 0.48, h, wall, null, { roof: FLAT_ROOF });
-    const b = { u: -0.03, v: -0.14, w: 0.76, d: 0.48, h };
-    for (let k = 0; k < 3; k++) {
-      const t = 0.05 + k * 0.32;
-      wallRect(b, 'L', t, t + 0.26, 0.8, 6.4, powered ? '#a9cbd6' : '#3b4752');
-      wallRect(b, 'L', t + 0.11, t + 0.14, 0.8, 6.4, '#38424c');
-    }
-    wallRect(b, 'L', 0.04, 0.96, h - 3.6, h - 0.8, rgb(accent));
-    for (let k = 0; k < 10; k++) {
-      const t = 0.03 + k * 0.094;
-      const a = onWall(b, 'L', t, 7.6), c = onWall(b, 'L', t + 0.094, 7.6);
-      poly([a, c, [c[0] - 3.4, c[1] + 4.2], [a[0] - 3.4, a[1] + 4.2]], k % 2 ? '#eee9dc' : rgb(accent, 1.12));
-    }
-    windows(b, { from: 3, to: h - 3, floors: 1, columns: 0.1, powered });
-    for (let k = 0; k < 3; k++) box(between(-0.3, 0.24), between(-0.3, 0.0), 0.1, 0.09, 2.6, [176, 180, 182], { z: h, shadow: false });
-    for (let k = 0; k < 4; k++) if (random() < 0.55) car(-0.37 + k * 0.215, 0.33, false);
-    bush(0.42, -0.1);
-    bush(0.42, 0.04);
-  }
-
-  function offices(powered) {
-    lot('#b2ada0', 0.47);
-    patch(-0.45, 0.3, 0.45, 0.45, '#98948a');
-    raised();
-    const h = 30 + Math.floor(between(0, 12));
-    if (random() < 0.5) {
-      curtain(-0.03, -0.05, 0.62, 0.58, h, pick(GLASS), 0, powered);
-      box(-0.03, -0.05, 0.54, 0.5, 2, [118, 122, 126], { z: h, shadow: false });
-    } else {
-      const wall = pick([...BRICK, ...CONCRETE]);
-      block(-0.03, -0.05, 0.64, 0.58, h, wall, { from: 7, floors: Math.round((h - 8) / 6), columns: 5, powered, frame: [222, 216, 200] });
-      windows({ u: -0.03, v: -0.05, w: 0.64, d: 0.58, h }, { from: 0, to: 7, floors: 1, columns: 4, powered, wide: 0.84, tall: 0.8 });
-      box(-0.03, -0.05, 0.67, 0.61, 1.8, wall, { z: h, shadow: false, roof: FLAT_ROOF });
-    }
-    box(-0.12, -0.12, 0.2, 0.18, 5, [160, 164, 168], { z: h + 1.8 });
-    box(0.12, 0.04, 0.12, 0.1, 3, [186, 188, 190], { z: h + 1.8, shadow: false });
-    tree(-0.32, 0.38, 0.6);
-    tree(0.4, -0.02, 0.6);
-    bush(0.05, 0.38);
-    bush(0.18, 0.38);
-  }
-
-  function skyscraper(powered) {
-    lot('#b8b3a6', 0.47);
-    patch(-0.47, 0.34, 0.47, 0.47, '#8f8b82');
-    raised();
-    const h = 78 + Math.floor(between(0, 28));
-    const glass = pick(GLASS);
-    const stone = pick(PLASTER);
-    const lower = Math.round(h * 0.62), upper = Math.round(h * 0.28), crown = h - lower - upper;
-    block(0, -0.02, 0.7, 0.64, 9, stone, { floors: 1, columns: 5, powered, wide: 0.85, tall: 0.75 });
-    if (random() < 0.65) {
-      curtain(-0.02, -0.04, 0.54, 0.5, lower - 9, glass, 9, powered);
-      curtain(-0.04, -0.06, 0.4, 0.38, upper, glass, lower, powered);
-      curtain(-0.05, -0.07, 0.24, 0.22, crown, glass, lower + upper, powered);
-    } else {
-      const glazing = (z, height) => ({ from: 1, to: height, floors: Math.round(height / 5), columns: 5, powered, wide: 0.55, tall: 0.75 });
-      block(-0.02, -0.04, 0.54, 0.5, lower - 9, stone, glazing(9, lower - 9), { z: 9 });
-      block(-0.04, -0.06, 0.4, 0.38, upper, stone, glazing(lower, upper), { z: lower });
-      block(-0.05, -0.07, 0.24, 0.22, crown, stone, glazing(lower + upper, crown), { z: lower + upper });
-    }
-    line(iso(-0.05, -0.07, h), iso(-0.05, -0.07, h + 15), '#6a717b', 0.9);
-    dot(...iso(-0.05, -0.07, h + 15), 1, '#d8483a');
-    tree(0.4, 0.2, 0.55);
-    tree(-0.4, 0.4, 0.55);
-    bush(0.1, 0.42);
-  }
-
-  /* ---------- Industrie ---------- */
-  const SHEDS = ['#a7aaa4', '#8e9aa2', '#b3a58c', '#9c8a7e'].map(hex);
-  const CONTAINERS = ['#a4442f', '#2f6382', '#bd8a22', '#557a4a', '#7d7f84'].map(hex);
-
-  function container(u, v, z = 0) {
-    const color = pick(CONTAINERS);
-    box(u, v, 0.2, 0.09, 5, color, { z });
-    const b = { u, v, w: 0.2, d: 0.09 };
-    for (let t = 0.12; t < 0.95; t += 0.14) line(onWall(b, 'L', t, z + 0.6), onWall(b, 'L', t, z + 4.4), 'rgba(0,0,0,.25)', 0.5);
-  }
-
-  function gates(b, count, powered) {
-    for (let k = 0; k < count; k++) {
-      const t = 0.08 + k * (0.9 / count);
-      wallRect(b, 'L', t, t + 0.18, 0, 7, '#55585c');
-      for (let z = 1.2; z < 7; z += 1.5) line(onWall(b, 'L', t, z), onWall(b, 'L', t + 0.18, z), 'rgba(220,220,220,.35)', 0.5);
-    }
-    windows({ ...b, z: 0 }, { from: b.h - 5, to: b.h - 1, floors: 1, columns: 6, powered, wide: 0.7, tall: 0.8 });
-  }
-
-  function industryYard() {
-    lot('#918a7c', 0.47);
-    speckle(90, ['#7c766a', '#a39c8d', '#6c675d']);
-    patch(-0.47, 0.24, 0.47, 0.47, '#77746d');
-    patch(-0.1, 0.3, 0.18, 0.42, 'rgba(40,36,30,.28)');
-    raised();
-  }
-
-  function workshop(powered) {
-    industryYard();
-    const color = pick(SHEDS);
-    chimney(-0.32, -0.3, 26, { smoke: powered ? 'grey' : null });
-    block(0.02, -0.16, 0.6, 0.38, 12, color, null);
-    const b = { u: 0.02, v: -0.16, w: 0.6, d: 0.38, h: 12 };
-    gates(b, 3, powered);
-    gable(0.02, -0.16, 0.6, 0.38, 12, 5, [112, 116, 118], color, 'u');
-    container(-0.26, 0.2);
-    if (random() < 0.6) container(-0.26, 0.2, 5);
-    container(0.06, 0.2);
-    for (let k = 0; k < 5; k++) box(0.28 + (k % 2) * 0.1, 0.1 + Math.floor(k / 2) * 0.09, 0.07, 0.07, 3.4, [150, 116, 76]);
-    if (random() < 0.7) car(0.1, 0.38, true, [226, 190, 60]);
-  }
-
-  function sawtoothHall(u, v, w, d, h, color, powered) {
-    block(u, v, w, d, h, color, null, { roof: [100, 102, 104] });
-    gates({ u, v, w, d, h }, 3, powered);
-    const teeth = 4, step = w / teeth;
-    for (let k = 0; k < teeth; k++) {
-      const a = u - w / 2 + k * step, b = a + step;
-      poly([iso(a, v - d / 2, h), iso(a, v + d / 2, h), iso(b, v + d / 2, h + 7), iso(b, v - d / 2, h + 7)], rgb([134, 138, 140], 1.08));
-      poly([iso(b, v + d / 2, h), iso(b, v - d / 2, h), iso(b, v - d / 2, h + 7), iso(b, v + d / 2, h + 7)], powered ? '#7f9dab' : '#414c56');
-      poly([iso(a, v + d / 2, h), iso(b, v + d / 2, h), iso(b, v + d / 2, h + 7)], rgb(color, 0.95));
-      line(iso(b, v - d / 2, h + 7), iso(b, v + d / 2, h + 7), 'rgba(255,255,255,.35)', 0.6);
-    }
-  }
-
-  function factory(powered) {
-    industryYard();
-    const color = pick([...SHEDS, ...BRICK]);
-    chimney(-0.34, -0.32, 42, { smoke: powered ? 'grey' : null, striped: random() < 0.5 });
-    sawtoothHall(0.04, -0.14, 0.62, 0.42, 13, color, powered);
-    cylinder(-0.3, 0.2, 0.1, 13, [188, 190, 186]);
-    container(0.0, 0.22);
-    container(0.24, 0.22);
-    if (random() < 0.5) container(0.12, 0.22, 5);
-    car(0.3, 0.39, true, [222, 222, 214]);
-  }
-
-  function plant(powered) {
-    industryYard();
-    chimney(-0.36, -0.36, 56, { smoke: powered ? 'dark' : null, striped: true, radius: 0.05 });
-    chimney(-0.16, -0.38, 44, { smoke: powered ? 'grey' : null });
-    sawtoothHall(0.12, -0.22, 0.56, 0.34, 17, pick([...SHEDS, ...BRICK]), powered);
-    cylinder(-0.3, -0.06, 0.1, 25, [200, 200, 194]);
-    cylinder(-0.3, 0.2, 0.1, 25, [186, 188, 184]);
-    for (const v of [-0.06, 0.2]) {
-      const [x, y] = iso(-0.3, v, 25);
-      ellipse(x, y - 1.6, 3.4, 1.7, '#8e9296');
-    }
-    block(0.12, 0.12, 0.3, 0.2, 10, pick(CONCRETE), { floors: 1, columns: 4, powered });
-    line(iso(-0.3, 0.2, 17), iso(0, 0.12, 9), '#6f757a', 2);
-    line(iso(-0.3, -0.06, 19), iso(0.0, -0.18, 14), '#7d8388', 2);
-    cylinder(0.38, 0.12, 0.07, 9, [158, 92, 70]);
-    container(0.08, 0.36);
-    container(0.31, 0.36);
-  }
-
   /* ---------- Öffentliche Gebäude ---------- */
   function coalPlant() {
     lot('#8d877b', 0.48);
@@ -875,8 +616,17 @@
   const LINKS = [[1, 0.5, 0], [2, -0.5, 0], [4, 0, 0.5], [8, 0, -0.5]];
   // Zwei benachbarte Anschlüsse ergeben eine Kurve um die Ecke dazwischen
   const CURVES = { 5: [0.5, 0.5, Math.PI], 6: [-0.5, 0.5, -Math.PI / 2], 9: [0.5, -0.5, Math.PI / 2], 10: [-0.5, -0.5, 0] };
-  const ASPHALT = 0.29;
-  const WALK = 0.41;
+  const ROAD_SIZES = {
+    street: { asphalt: 0.29, walk: 0.41 },
+    avenue: { asphalt: 0.41, walk: 0.485 }
+  };
+
+  // Ab hier wird in Kachel-Koordinaten gezeichnet (restore nicht vergessen)
+  function onGround(z = 0) {
+    ctx.save();
+    ctx.translate(0, -z);
+    ctx.transform(HW, HH, -HW, HH, 0, 0);
+  }
 
   function roadSurface(links, half, color) {
     ctx.fillStyle = color;
@@ -898,20 +648,51 @@
     if (links & 8) ctx.fillRect(-half, -reach, half * 2, reach);
   }
 
-  function road(links, bridge, variant) {
+  // Linie entlang des Straßenverlaufs, um `offset` zur Seite versetzt
+  function along(links, offset) {
+    const arms = LINKS.filter(([bit]) => links & bit).length;
+    ctx.beginPath();
+    if (CURVES[links]) {
+      const [u, v, start] = CURVES[links];
+      ctx.arc(u, v, 0.5 + offset, start, start + Math.PI / 2);
+    } else if (arms <= 2) {
+      if (links & 3) { ctx.moveTo(links & 2 ? -0.5 : -0.1, offset); ctx.lineTo(links & 1 ? 0.5 : 0.1, offset); }
+      if (links & 12) { ctx.moveTo(offset, links & 8 ? -0.5 : -0.1); ctx.lineTo(offset, links & 4 ? 0.5 : 0.1); }
+    }
+    ctx.stroke();
+  }
+
+  function bridgeDeck(links) {
+    for (const [u, v] of [[-0.2, 0.2], [0.2, -0.2]]) box(u, v, 0.12, 0.12, 5, [128, 122, 110]);
+    box(0, 0, links & 3 ? 1.02 : 0.84, links & 12 ? 1.02 : 0.84, 2.2, [146, 140, 128], { z: 3 });
+  }
+
+  // Geländer an den Seiten ohne Anschluss
+  function railings(links, z) {
+    const sides = [
+      [1, [0.46, -0.46], [0.46, 0.46]], [2, [-0.46, -0.46], [-0.46, 0.46]],
+      [4, [-0.46, 0.46], [0.46, 0.46]], [8, [-0.46, -0.46], [0.46, -0.46]]
+    ];
+    for (const [bit, a, b] of sides) {
+      if (links & bit) continue;
+      for (let t = 0; t <= 1.001; t += 0.25) {
+        const u = a[0] + (b[0] - a[0]) * t, v = a[1] + (b[1] - a[1]) * t;
+        line(iso(u, v, z), iso(u, v, z + 5), '#8b9096', 0.8);
+      }
+      line(iso(a[0], a[1], z + 5), iso(b[0], b[1], z + 5), '#d4d8dc', 1.1);
+    }
+  }
+
+  function road(links, bridge, variant, avenue, wide) {
     flat();
     const z = bridge ? 5 : 0;
-    if (bridge) {
-      for (const [u, v] of [[-0.2, 0.2], [0.2, -0.2]]) box(u, v, 0.12, 0.12, 5, [128, 122, 110]);
-      box(0, 0, links & 3 ? 1.02 : 0.84, links & 12 ? 1.02 : 0.84, 2.2, [146, 140, 128], { z: 3 });
-    }
-    ctx.save();
-    ctx.translate(0, -z);
-    ctx.transform(HW, HH, -HW, HH, 0, 0); // ab hier wird in Kachel-Koordinaten gezeichnet
-    roadSurface(links, WALK + 0.016, '#7d7a73');   // Randstreifen
-    roadSurface(links, WALK, '#bab6ab');           // Gehweg
-    roadSurface(links, ASPHALT + 0.018, '#d3cfc4'); // Bordstein
-    roadSurface(links, ASPHALT, '#55575b');        // Fahrbahn
+    const { asphalt, walk } = ROAD_SIZES[avenue ? 'avenue' : 'street'];
+    if (bridge) bridgeDeck(links);
+    onGround(z);
+    roadSurface(links, walk + 0.016, '#7d7a73');      // Randstreifen
+    roadSurface(links, walk, '#bab6ab');              // Gehweg
+    roadSurface(links, asphalt + 0.018, '#d3cfc4');   // Bordstein
+    roadSurface(links, asphalt, '#55575b');           // Fahrbahn
     for (let k = 0; k < 26; k++) {
       const a = between(-0.26, 0.26), b = between(-0.26, 0.26);
       ctx.fillStyle = random() < 0.5 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.13)';
@@ -922,71 +703,220 @@
     ctx.strokeStyle = 'rgba(236,232,210,.88)';
     ctx.lineWidth = 0.028;
     ctx.setLineDash([0.13, 0.11]);
-    ctx.beginPath();
-    if (CURVES[links]) {
-      const [u, v, start] = CURVES[links];
-      ctx.arc(u, v, 0.5, start, start + Math.PI / 2);
-    } else if (arms.length <= 2) {
-      if (links & 3) { ctx.moveTo(links & 2 ? -0.5 : -0.1, 0); ctx.lineTo(links & 1 ? 0.5 : 0.1, 0); }
-      if (links & 12) { ctx.moveTo(0, links & 8 ? -0.5 : -0.1); ctx.lineTo(0, links & 4 ? 0.5 : 0.1); }
+    if (avenue) {
+      along(links, -0.24);
+      along(links, 0.24);
+      ctx.setLineDash([]);
+      if (arms.length <= 2) {
+        // begrünter Mittelstreifen
+        for (const [width, color] of [[0.13, '#d3cfc4'], [0.095, '#648a3c']]) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          along(links, 0);
+        }
+      }
+    } else {
+      along(links, 0);
+      ctx.setLineDash([]);
     }
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    if (arms.length >= 3) {
+    if (arms.length >= 3 && !wide) {
       // Zebrastreifen an jeder Einmündung
       ctx.fillStyle = 'rgba(238,236,226,.86)';
+      const stripes = avenue ? 5 : 3;
       for (const [, u, v] of arms) {
-        for (let k = -3; k <= 3; k++) {
-          const offset = k * 0.075;
+        for (let k = -stripes; k <= stripes; k++) {
+          const offset = k * 0.073;
           if (u) ctx.fillRect(u > 0 ? 0.33 : -0.47, offset - 0.022, 0.14, 0.044);
           else ctx.fillRect(offset - 0.022, v > 0 ? 0.33 : -0.47, 0.044, 0.14);
         }
       }
-    } else if (variant % 4 === 0) {
+    } else if (variant % 4 === 0 && !avenue) {
       dot(0.1, 0.12, 0.045, '#45474a'); // Kanaldeckel
     }
     ctx.restore();
 
-    if (bridge) {
-      // Geländer an den Seiten ohne Anschluss
-      const rails = [[1, [0.46, -0.46], [0.46, 0.46]], [2, [-0.46, -0.46], [-0.46, 0.46]], [4, [-0.46, 0.46], [0.46, 0.46]], [8, [-0.46, -0.46], [0.46, -0.46]]];
-      for (const [bit, a, b] of rails) {
-        if (links & bit) continue;
-        for (let t = 0; t <= 1.001; t += 0.25) {
-          const u = a[0] + (b[0] - a[0]) * t, v = a[1] + (b[1] - a[1]) * t;
-          line(iso(u, v, z), iso(u, v, z + 5), '#8b9096', 0.8);
-        }
-        line(iso(a[0], a[1], z + 5), iso(b[0], b[1], z + 5), '#d4d8dc', 1.1);
+    if (bridge) railings(links, z);
+    if (avenue && !bridge && (links === 3 || links === 12)) {
+      raised();
+      for (const t of [-0.25, 0.25]) leafTree(links === 3 ? t : 0, links === 3 ? 0 : t, 0.55, pick(LEAVES));
+    }
+  }
+
+  // Schwellen und Schienen entlang des Verlaufs
+  function track(links, ballast) {
+    const shape = links || 3;
+    // Ein einzelner Anschluss wird zur geraden Strecke
+    const open = (shape & 3) && !(shape & 12) ? 3 : (shape & 12) && !(shape & 3) ? 12 : shape;
+    if (ballast) {
+      roadSurface(open, 0.25, '#7b7266');
+      roadSurface(open, 0.2, '#8e857a');
+    }
+    const sleeper = (u, v, du, dv) => {
+      ctx.strokeStyle = '#54402f';
+      ctx.lineWidth = 0.055;
+      ctx.beginPath();
+      ctx.moveTo(u - du * 0.17, v - dv * 0.17);
+      ctx.lineTo(u + du * 0.17, v + dv * 0.17);
+      ctx.stroke();
+    };
+    const rails = (part) => {
+      for (const offset of [-0.095, 0.095]) {
+        ctx.strokeStyle = '#4a4e53';
+        ctx.lineWidth = 0.045;
+        along(part, offset);
+        ctx.strokeStyle = '#cfd5da';
+        ctx.lineWidth = 0.018;
+        along(part, offset);
       }
+    };
+    if (CURVES[open]) {
+      const [u, v, start] = CURVES[open];
+      for (let k = 0; k < 6; k++) {
+        const a = start + ((k + 0.5) / 6) * (Math.PI / 2);
+        sleeper(u + Math.cos(a) * 0.5, v + Math.sin(a) * 0.5, Math.cos(a), Math.sin(a));
+      }
+      rails(open);
+      return;
+    }
+    for (let t = -0.43; t < 0.5; t += 0.145) {
+      const middle = Math.abs(t) < 0.2;
+      if ((open & 3) && ((t > 0 ? open & 1 : open & 2) || middle)) sleeper(t, 0, 0, 1);
+      if ((open & 12) && ((t > 0 ? open & 4 : open & 8) || middle)) sleeper(0, t, 1, 0);
+    }
+    // Bei Weichen und Kreuzungen jede Richtung einzeln
+    if (open & 3) rails(open & 3);
+    if (open & 12) rails(open & 12);
+  }
+
+  function railway(links, bridge) {
+    flat();
+    const z = bridge ? 5 : 0;
+    if (bridge) bridgeDeck(links);
+    onGround(z);
+    track(links, true);
+    ctx.restore();
+    if (bridge) railings(links, z);
+  }
+
+  function crossing(links, railLinks, bridge, variant) {
+    road(links, bridge, variant, false);
+    flat();
+    onGround(bridge ? 5 : 0);
+    track(railLinks, false);
+    ctx.restore();
+    raised();
+    // Schranken mit Andreaskreuz
+    const alongU = Boolean(railLinks & 3);
+    for (const side of [-1, 1]) {
+      const u = alongU ? side * 0.4 : side * 0.3, v = alongU ? side * 0.3 : side * 0.4;
+      const [x, y] = iso(u, v);
+      line([x, y], [x, y - 11], '#d9dde0', 1);
+      line([x - 3, y - 13], [x + 3, y - 8], '#c62f24', 1.4);
+      line([x + 3, y - 13], [x - 3, y - 8], '#c62f24', 1.4);
+    }
+  }
+
+  /* ---------- Baustelle ---------- */
+  function crane(u, v, h, reach) {
+    const [x, y] = iso(u, v);
+    castBox(u, v, 0.05, 0.05, h);
+    line([x - 1.4, y], [x - 1.4, y - h], '#d9a21c', 0.9);
+    line([x + 1.4, y], [x + 1.4, y - h], '#d9a21c', 0.9);
+    for (let z = 0; z < h - 4; z += 5) line([x - 1.4, y - z], [x + 1.4, y - z - 5], '#c8941a', 0.6);
+    const tip = [x + 28 * reach, y - h - 3];
+    line([x - 9 * reach, y - h + 2], tip, '#e2ac20', 1.6);
+    line([x, y - h - 8], tip, '#8d6a14', 0.5);
+    line([x, y - h - 8], [x - 9 * reach, y - h + 2], '#8d6a14', 0.5);
+    line([x, y - h], [x, y - h - 8], '#d9a21c', 1.2);
+    ctx.fillStyle = '#6b6f74';
+    ctx.fillRect(x - 10 * reach, y - h, 4, 4);
+    line([tip[0] - 7, tip[1] + 1], [tip[0] - 7, tip[1] + 16], '#555a60', 0.5);
+    ctx.fillStyle = '#9a6e4a';
+    ctx.fillRect(tip[0] - 10, tip[1] + 16, 6, 3);
+  }
+
+  // Rohbau mit Gerüst; je höher die Stufe, desto größer. `size` in Feldern.
+  function site(level, size) {
+    const half = size / 2;
+    flat();
+    patch(-half + 0.04, -half + 0.04, half - 0.04, half - 0.04, '#a08a66');
+    speckle(70 * size, ['#8a7553', '#b8a37c', '#6f5d42'], half - 0.08);
+    patch(-half * 0.2, half * 0.35, half * 0.7, half - 0.04, '#7d6a4c');
+    raised();
+    const width = (size - 1) + 0.56, depth = width * 0.8;
+    const floors = size > 1 ? 3 : [1, 1, 2, 4, 6, 9][level];
+    const storey = 6;
+    box(-0.06, -0.08, width + 0.04, depth + 0.04, 2, [150, 146, 136]);
+    for (let f = 0; f < floors; f++) {
+      const z = 2 + f * storey;
+      for (const u of [-0.5, -0.17, 0.17, 0.5]) {
+        for (const v of [-0.5, 0, 0.5]) {
+          line(iso(u * width - 0.06, v * depth - 0.08, z), iso(u * width - 0.06, v * depth - 0.08, z + storey), '#8f8b82', 1.3);
+        }
+      }
+      if (f < floors - 1) box(-0.06, -0.08, width, depth, 1.2, [184, 180, 170], { z: z + storey - 1.2 });
+    }
+    // Gerüst an der Vorderseite
+    const top = 2 + floors * storey, front = depth / 2 - 0.03;
+    for (let t = 0; t <= 1.001; t += 0.2) {
+      const u = -0.06 - width / 2 + width * t;
+      line(iso(u, front), iso(u, front, top), '#c79a4a', 0.7);
+    }
+    for (let z = storey; z <= top; z += storey) {
+      line(iso(-0.06 - width / 2, front, z), iso(-0.06 + width / 2, front, z), '#d9ab55', 1);
+    }
+    // Material und Maschinen
+    for (let k = 0; k < 3 * size; k++) {
+      box(between(-half + 0.14, half - 0.14), between(half - 0.2, half - 0.08), 0.09, 0.07, between(2, 4),
+        pick([[178, 120, 78], [150, 150, 150], [190, 160, 100]]), { shadow: false });
+    }
+    if (floors >= 2 || size > 1) {
+      crane(-half + 0.16, half - 0.34, top + 20, size > 1 ? 1.3 : 0.9);
+    } else {
+      box(0.28, 0.22, 0.18, 0.1, 5, [218, 164, 40]);
+      line(iso(0.28, 0.22, 6), iso(0.4, 0.34, 11), '#c8941f', 1.8);
+      line(iso(0.4, 0.34, 11), iso(0.42, 0.38, 3), '#c8941f', 1.4);
     }
   }
 
   /* ---------- Auswahl ---------- */
-  const SERVICES = { [T.COAL]: coalPlant, [T.WIND]: windSite, [T.POLICE]: policeStation, [T.FIRE]: fireStation, [T.SCHOOL]: school };
-  const ZONES = {
-    [T.RES]: [houses, apartments, residentialTower],
-    [T.COM]: [shops, offices, skyscraper],
-    [T.IND]: [workshop, factory, plant]
+  // Zeichner für einzelne Gebäude; art-civic.js ergänzt weitere
+  const civic = {
+    [T.COAL]: coalPlant, [T.WIND]: windSite, [T.POLICE]: policeStation,
+    [T.FIRE]: fireStation, [T.SCHOOL]: school, [T.PARK]: (powered, variant) => park(variant)
   };
 
   /*
    * target: { ground, solid, shadows: [], emitters: [] }
-   * what:   { kind, type, level, powered, links, bridge, variant }
+   * what:   { kind, type, level, design, powered, links, railLinks, bridge, avenue, variant, size }
    */
   function paint(target, what) {
     layers = target;
     const { kind, type, level, powered, variant } = what;
-    random = seeded((variant + 1) * 7919 + (type || 0) * 131 + (level || 0) * 17);
+    random = seeded((variant + 1) * 7919 + (type || 0) * 131 + (level || 0) * 17 + (what.design || 0) * 53);
     flat();
-    if (kind === 'road') road(what.links, what.bridge, variant);
+    if (kind === 'road') road(what.links, what.bridge, variant, what.avenue, what.wide);
+    else if (kind === 'rail') railway(what.links, what.bridge);
+    else if (kind === 'crossing') crossing(what.links, what.railLinks, what.bridge, variant);
     else if (kind === 'forest') forest();
-    else if (kind === 'park') park(variant);
     else if (kind === 'rubble') rubble();
-    else if (kind === 'service') SERVICES[type](powered);
+    else if (kind === 'site') site(level, what.size);
+    else if (kind === 'civic') civic[type](powered, variant);
     else if (level === 0) emptyPlot(type);
-    else ZONES[type][level - 1](powered);
+    else root.ArtZones.design(type, level, what.design).paint(powered);
   }
 
-  root.Art = { paint };
+  // Werkzeugkasten für die anderen Zeichen-Dateien
+  const kit = {
+    HW, HH, BRICK, PLASTER, CONCRETE, TILE_ROOF, FLAT_ROOF, GLASS, LEAVES,
+    flat, raised, pick, between, rgb, hex, iso, poly, line, dot, ellipse, patch, gradient, onGround,
+    castBox, castBlob, box, onWall, wallRect, windows, block, curtain, gable, cylinder, chimney,
+    leafTree, pineTree, tree, bush, hedge, car, label, lot, speckle, parkingBays, crane, track,
+    get ctx() { return ctx; },
+    random: () => random(),
+    emit(emitter) { layers.emitters.push(emitter); }
+  };
+
+  root.Art = { paint, kit, civic };
 })(window);

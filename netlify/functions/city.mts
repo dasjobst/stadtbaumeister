@@ -16,7 +16,11 @@ type City = { rev: number; savedAt: string; writeId: string; save: string }
 const MAX_SAVE = 120_000
 const CODE_RE = /^[A-HJ-NP-Z2-9]{24}$/
 const WRITE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
-const TILE_ARRAYS = ["terrain", "type", "level", "burning", "variant"]
+// Felder je Format-Version des Spielstands
+const TILE_ARRAYS: Record<number, string[]> = {
+  1: ["terrain", "type", "level", "burning", "variant"],
+  2: ["terrain", "type", "level", "burning", "variant", "part", "style", "work"],
+}
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -29,7 +33,8 @@ function isSave(value: unknown): value is string {
   if (typeof value !== "string" || value.length > MAX_SAVE) return false
   try {
     const d = JSON.parse(value)
-    return d?.version === 1 && TILE_ARRAYS.every((k) => typeof d[k] === "string" && /^[0-9,]+$/.test(d[k]))
+    const arrays = TILE_ARRAYS[d?.version]
+    return Array.isArray(arrays) && arrays.every((k) => typeof d[k] === "string" && /^[0-9,*]+$/.test(d[k]))
   } catch {
     return false
   }

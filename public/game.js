@@ -6,20 +6,47 @@
   const MONTH_MS = [0, 2000, 800, 280];
   const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
-  const TOOLS = [
+  const CATEGORY_COLORS = {
+    zone: '#43c25b', traffic: '#8d8f96', utility: '#e8c13a', service: '#4a7fd8', leisure: '#8fd864', fun: '#d862bd'
+  };
+  // Reihenfolge im Menü
+  const MENU = {
+    zone: [T.RES, T.COM, T.IND],
+    traffic: [T.ROAD, T.AVENUE, T.BUS, T.RAIL, T.STATION, T.HARBOR, T.AIRPORT],
+    utility: [T.WIND, T.COAL, T.SOLAR, T.GAS],
+    service: [T.POLICE, T.FIRE, T.SCHOOL, T.HOSPITAL, T.UNIVERSITY],
+    leisure: [T.PARK, T.PLAYGROUND, T.SPORTS, T.POOL, T.CITYPARK, T.MARINA, T.ZOO],
+    fun: [T.MARKET, T.CINEMA, T.THEATER, T.MUSEUM, T.STADIUM, T.FUNPARK, T.TVTOWER]
+  };
+  const SHAPES = {
+    [T.ROAD]: 'line', [T.AVENUE]: 'line', [T.RAIL]: 'line',
+    [T.RES]: 'area', [T.COM]: 'area', [T.IND]: 'area', [T.PARK]: 'area'
+  };
+  const SHORTCUTS = {
+    [T.ROAD]: '1', [T.RES]: '2', [T.COM]: '3', [T.IND]: '4', [T.COAL]: '5',
+    [T.WIND]: '6', [T.POLICE]: '7', [T.FIRE]: '8', [T.SCHOOL]: '9', [T.PARK]: '0'
+  };
+  const ZONE_COLORS = { [T.RES]: '#43c25b', [T.COM]: '#4a90f0', [T.IND]: '#e8b012' };
+  const ZONE_HELP = {
+    [T.RES]: 'Hier ziehen Menschen ein. Höchstens 2 Felder von einer Straße.',
+    [T.COM]: 'Läden, Büros und Hotels.',
+    [T.IND]: 'Arbeitsplätze, aber Dreck – nicht neben Wohnungen.'
+  };
+
+  const BASIC_TOOLS = [
     { id: 'hand', name: 'Ansehen', color: '#cfd8e0', key: 'Esc' },
-    { id: T.ROAD, color: '#77777c', key: '1', shape: 'line' },
-    { id: T.RES, color: '#43c25b', key: '2', shape: 'area' },
-    { id: T.COM, color: '#4a90f0', key: '3', shape: 'area' },
-    { id: T.IND, color: '#e8b012', key: '4', shape: 'area' },
-    { id: T.COAL, color: '#4b4d55', key: '5' },
-    { id: T.WIND, color: '#ffffff', key: '6' },
-    { id: T.POLICE, color: '#2d52a8', key: '7' },
-    { id: T.FIRE, color: '#d6483a', key: '8' },
-    { id: T.SCHOOL, color: '#e3a03a', key: '9' },
-    { id: T.PARK, color: '#9be070', key: '0', shape: 'area' },
     { id: Sim.BULLDOZE, name: 'Abriss', color: '#a0522d', key: 'X', shape: 'area' }
   ];
+  const TOOLS = [...BASIC_TOOLS];
+  for (const [category, types] of Object.entries(MENU)) {
+    for (const type of types) {
+      TOOLS.push({
+        id: type, category, name: Sim.BUILDINGS[type].name,
+        color: ZONE_COLORS[type] || CATEGORY_COLORS[category],
+        key: SHORTCUTS[type], shape: SHAPES[type]
+      });
+    }
+  }
 
   const $ = (id) => document.getElementById(id);
   const canvas = $('map');
@@ -38,7 +65,8 @@
   let marker = null;       // Brandmarkierung
   const pointers = new Map();
   const keys = new Set();
-  const view = { overlay: 'none', preview: [], markers: [], radius: null, cars: new Map() };
+  const view = { overlay: 'none', preview: [], markers: [], radius: null, cars: new Map(), trains: new Map(), boats: new Map(), plane: null };
+  const vehicles = Vehicles.create();
 
   const euro = (v) => `${Math.round(v).toLocaleString('de-DE')} €`;
   const inMap = (x, y) => x >= 0 && y >= 0 && x < Sim.SIZE && y < Sim.SIZE;
@@ -69,7 +97,8 @@
 
   // Alles vergessen, was sich auf die bisherige Stadt bezog
   function resetView() {
-    cars.length = 0;
+    vehicles.reset();
+    freshCategories.clear();
     selected = null;
     marker = null;
     drag = null;
@@ -79,6 +108,7 @@
   function newCity() {
     state = Sim.create(Math.floor(Math.random() * 4294967295));
     state.disasters = $('disasters').checked;
+    state.sandbox = $('sandbox').checked;
     resetView();
     $('toasts').textContent = '';
     cam.zoom = window.innerWidth < 760 ? 0.6 : 0.85;
@@ -102,8 +132,17 @@
     const diff = budget.income - budget.upkeep;
     $('balance').textContent = `${diff >= 0 ? '+' : ''}${euro(diff)} / Monat`;
     $('balance').className = diff < 0 ? 'bad' : diff > 0 ? 'good' : '';
+    $('balance').title = `Steuern ${euro(budget.income - budget.tickets)} · Eintritt ${euro(budget.tickets)} · ` +
+      `Unterhalt ${euro(budget.upkeep - budget.admin)} · Verwaltung ${euro(budget.admin)}`;
     $('pop').textContent = st.pop.toLocaleString('de-DE');
-    $('rank').textContent = state.milestone ? Sim.MILESTONES[state.milestone - 1].name : 'Baugrund';
+    const rank = Sim.rank(state), next = Sim.MILESTONES[state.milestone];
+    const previous = state.milestone ? Sim.MILESTONES[state.milestone - 1].pop : 0;
+    $('rank').textContent = `${rank}. ${Sim.RANK_NAMES[rank - 1]}${state.sandbox ? ' · freies Bauen' : ''}`;
+    $('rankBar').style.width = next
+      ? `${Math.max(0, Math.min(100, ((st.pop - previous) / (next.pop - previous)) * 100))}%`
+      : '100%';
+    $('rankNext').textContent = next ? `nächste: ${next.name} ab ${next.pop.toLocaleString('de-DE')}` : 'höchste Stufe';
+    if (categoryButtons.size) refreshToolbar();
     $('happy').textContent = st.pop ? `${st.happiness} %` : '–';
     $('power').textContent = `${st.powerDemand} / ${st.powerSupply}`;
     $('power').classList.toggle('bad', st.powerDemand > st.powerSupply);
@@ -139,68 +178,174 @@
   }
 
   function showInfo(x, y) {
-    const i = y * Sim.SIZE + x;
+    let i = y * Sim.SIZE + x;
+    if (Sim.sizeOf(state.type[i]) > 1) i = Sim.anchorOf(state, i);
     const type = state.type[i], level = state.level[i];
     const terrain = ['Wiese', 'Wasser', 'Wald'][state.terrain[i]];
-    const title = type === T.NONE ? terrain : type === T.ROAD && state.terrain[i] === 1 ? 'Brücke' : Sim.BUILDINGS[type].name;
-    const rows = [];
-    let hint = '';
+    const b = Sim.BUILDINGS[type];
+    let title = type === T.NONE ? terrain : b.name;
+    if (type === T.ROAD && state.terrain[i] === 1) title = 'Brücke';
+    let subtitle = '', hint = '';
+    const rows = [], checks = [];
+
     if (Sim.isZone(type)) {
-      rows.push(['Ausbaustufe', `${level} von 3`]);
+      subtitle = `${b.name} · Stufe ${level} von ${Sim.MAX_LEVEL}`;
+      if (level) title = ArtZones.resolve(type, level, state.style[i]).name;
       if (type === T.RES) rows.push(['Einwohner', Sim.RES_POP[level]]);
       else rows.push(['Arbeitsplätze', (type === T.COM ? Sim.COM_JOBS : Sim.IND_JOBS)[level]]);
       const demand = type === T.RES ? state.stats.demandRes : type === T.COM ? state.stats.demandCom : state.stats.demandInd;
       if (!state.powered[i]) hint = 'Kein Strom.';
       else if (!state.access[i]) hint = 'Keine Straße in der Nähe.';
       else if (type === T.RES && state.pollution[i] > 0.45) hint = 'Zu schmutzig zum Wohnen.';
-      else if (level < 3 && demand <= 0.05) hint = 'Zurzeit keine Nachfrage.';
-      else if (level === 1 && type === T.RES && state.value[i] < 0.38) hint = 'Zum Wachsen fehlt Bodenwert (Parks, Wasser, weniger Schmutz).';
-      else if (level === 1 && type === T.COM && state.value[i] < 0.34) hint = 'Zum Wachsen fehlt Bodenwert.';
-      else if (level === 2 && type === T.RES && (state.value[i] < 0.55 || !state.school[i])) hint = 'Für Stufe 3 braucht es eine Schule und hohen Bodenwert.';
-      else if (level === 2 && type === T.COM && (state.value[i] < 0.5 || !state.police[i])) hint = 'Für Stufe 3 braucht es Polizeischutz und guten Bodenwert.';
-      else if (level === 2 && type === T.IND && !state.fire[i]) hint = 'Für Stufe 3 braucht es eine Feuerwehr.';
-    } else if (type !== T.NONE && type !== T.RUBBLE) {
-      const b = Sim.BUILDINGS[type];
-      rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
-      if (b.power) rows.push(['Leistung', b.power]);
-      if (b.radius) {
-        rows.push(['Reichweite', `${b.radius} Felder`]);
-        if (!state.powered[i]) hint = 'Ohne Strom außer Betrieb.';
+      else if (state.work[i]) hint = 'Hier wird gerade gebaut.';
+      if (level < Sim.MAX_LEVEL) {
+        checks.push(...Sim.requirements(state, i, level + 1));
+        checks.push({ ok: demand > 0.05, text: 'Nachfrage vorhanden' });
+        if (!hint && checks.every((c) => c.ok)) hint = 'Alles erfüllt – das Gebäude wächst mit der Zeit.';
       }
+    } else if (type !== T.NONE && type !== T.RUBBLE) {
+      rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
+      if (b.tickets) rows.push(['Einnahmen', euro(state.active[i] ? Math.min(b.tickets[1], state.stats.pop * b.tickets[0]) : 0)]);
+      if (b.power) rows.push(['Leistung', b.power]);
+      if (b.use) rows.push(['Stromverbrauch', b.use]);
+      if (b.radius) rows.push(['Reichweite', `${b.radius} Felder`]);
+      subtitle = b.desc || '';
+      if (state.work[i]) hint = 'Wird gerade gebaut.';
+      else if (b.use && !state.powered[i]) hint = 'Ohne Strom außer Betrieb.';
+      else if (type === T.STATION && !state.active[i]) hint = 'Keine Verbindung: Gleise zu einem zweiten Bahnhof oder zum Kartenrand legen.';
     }
+    if (Sim.isRoad(type)) rows.push(['Verkehr', `${Math.round(state.traffic[i] * 100)} % Auslastung`]);
     if (state.terrain[i] !== 1) {
       rows.push(['Bodenwert', `${Math.round(state.value[i] * 100)} %`]);
       rows.push(['Verschmutzung', `${Math.round(state.pollution[i] * 100)} %`]);
       rows.push(['Kriminalität', `${Math.round(state.crime[i] * 100)} %`]);
+      if (type === T.RES) rows.push(['Freizeitangebot', `${Math.round(state.leisure[i] * 100)} %`]);
     }
-    $('info').innerHTML =
-      `<h2>${title}</h2><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` +
-      (hint ? `<p class="hint">${hint}</p>` : '');
-    $('info').hidden = false;
+
+    const box = $('info');
+    box.textContent = '';
+    const add = (parent, tag, text, className) => {
+      const el = document.createElement(tag);
+      if (text !== undefined) el.textContent = text;
+      if (className) el.className = className;
+      parent.appendChild(el);
+      return el;
+    };
+    add(box, 'h2', title);
+    if (subtitle) add(box, 'p', subtitle, 'sub');
+    const list = add(box, 'dl');
+    for (const [key, value] of rows) {
+      add(list, 'dt', key);
+      add(list, 'dd', String(value));
+    }
+    if (checks.length) {
+      add(box, 'h3', `Für Stufe ${level + 1}`);
+      const ul = add(box, 'ul', undefined, 'checks');
+      for (const check of checks) add(ul, 'li', `${check.ok ? '✓' : '✗'} ${check.text}`, check.ok ? 'ok' : 'open');
+    }
+    if (hint) add(box, 'p', hint, 'hint');
+    box.hidden = false;
   }
 
   /* ---------- Werkzeuge ---------- */
+  let openCategory = null;
+  const freshCategories = new Set(); // hier gibt es seit der letzten Stufe Neues
+  const categoryButtons = new Map();
+
+  function makeButton(className, parts) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    for (const [tag, text, name] of parts) {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      if (name) el.className = name;
+      button.appendChild(el);
+    }
+    return button;
+  }
+
+  function toolButton(t) {
+    const building = Sim.BUILDINGS[t.id];
+    const button = makeButton('tool', [['span', '', 'swatch'], ['span', '', 'name'], ['kbd', t.key || '']]);
+    button.querySelector('.swatch').style.background = t.color;
+    const name = button.querySelector('.name');
+    name.textContent = t.name;
+    const cost = building ? building.cost : t.id === Sim.BULLDOZE ? Sim.BULLDOZE_COST : null;
+    if (cost !== null) {
+      const small = document.createElement('span');
+      small.className = 'cost';
+      name.appendChild(small);
+    }
+    button.addEventListener('click', () => {
+      selectTool(t);
+      // Auf dem Handy verdeckt die Auswahl die Karte
+      if (window.innerWidth < 760) showCategory(null);
+    });
+    t.button = button;
+    return button;
+  }
+
   function buildToolbar() {
-    for (const t of TOOLS) {
-      const building = Sim.BUILDINGS[t.id];
-      if (building) t.name = building.name;
-      const cost = building ? euro(building.cost) : t.id === Sim.BULLDOZE ? euro(Sim.BULLDOZE_COST) : '';
-      const button = document.createElement('button');
-      button.innerHTML =
-        `<span class="swatch" style="background:${t.color}"></span>` +
-        `<span class="name">${t.name}${cost ? `<span class="cost">${cost}</span>` : ''}</span><kbd>${t.key}</kbd>`;
-      button.addEventListener('click', () => selectTool(t));
-      t.button = button;
+    for (const t of BASIC_TOOLS) $('tools').appendChild(toolButton(t));
+    for (const category of Sim.CATEGORIES) {
+      const button = makeButton('category', [['span', '', 'swatch'], ['span', category.name, 'name'], ['i', '', 'dot'], ['span', '›', 'arrow']]);
+      button.querySelector('.swatch').style.background = CATEGORY_COLORS[category.id];
+      button.addEventListener('click', () => showCategory(openCategory === category.id ? null : category.id));
+      categoryButtons.set(category.id, button);
       $('tools').appendChild(button);
+    }
+    for (const t of TOOLS) if (!t.button) toolButton(t);
+  }
+
+  function showCategory(id) {
+    openCategory = id;
+    const flyout = $('flyout');
+    flyout.textContent = '';
+    flyout.hidden = !id;
+    if (id) {
+      freshCategories.delete(id);
+      for (const t of TOOLS) if (t.category === id) flyout.appendChild(t.button);
+      const text = document.createElement('p');
+      text.id = 'toolText';
+      flyout.appendChild(text);
+    }
+    refreshToolbar();
+  }
+
+  // Preise, Sperren und Markierungen auf den neuesten Stand bringen
+  function refreshToolbar() {
+    for (const t of TOOLS) {
+      t.button.classList.toggle('active', t === tool);
+      const building = Sim.BUILDINGS[t.id];
+      const locked = Boolean(building) && !Sim.unlocked(state, t.id);
+      t.button.classList.toggle('locked', locked);
+      const cost = t.button.querySelector('.cost');
+      if (!cost) continue;
+      if (locked) cost.textContent = `🔒 ab ${Sim.RANK_NAMES[building.rank - 1]}`;
+      else {
+        const size = building && building.size ? ` · ${building.size} × ${building.size}` : '';
+        cost.textContent = `${euro(building ? building.cost : Sim.BULLDOZE_COST)}${size}`;
+      }
+    }
+    for (const [id, button] of categoryButtons) {
+      button.classList.toggle('open', openCategory === id);
+      button.classList.toggle('active', tool.category === id);
+      button.classList.toggle('fresh', freshCategories.has(id));
+    }
+    const text = $('toolText');
+    if (text) {
+      const b = tool.category === openCategory && Sim.BUILDINGS[tool.id];
+      text.textContent = b ? b.desc || ZONE_HELP[tool.id] || '' : '';
     }
   }
 
   function selectTool(t) {
     tool = t;
     drag = null;
-    for (const other of TOOLS) other.button.classList.toggle('active', other === t);
     if (t.id !== 'hand') { selected = null; $('info').hidden = true; }
     canvas.style.cursor = t.id === 'hand' ? 'grab' : 'crosshair';
+    refreshToolbar();
     refreshPreview();
   }
 
@@ -239,20 +384,31 @@
     const tip = $('cursorTip');
     if (tool.id === 'hand' || !hover || (drag && drag.mode === 'pan')) { tip.hidden = true; return; }
 
-    const tiles = shapeTiles(drag && drag.mode === 'build' ? drag.from : null, hover);
-    let total = 0, count = 0, reason = '';
-    for (const [x, y] of tiles) {
+    const cursors = shapeTiles(drag && drag.mode === 'build' ? drag.from : null, hover);
+    const marked = new Map(); // jedes Feld nur einmal, auch bei großen Gebäuden
+    let total = 0, count = 0, reason = '', size = 1;
+    for (const [x, y] of cursors) {
       const check = Sim.canBuild(state, x, y, tool.id);
-      view.preview.push({ x, y, ok: check.ok });
-      if (check.ok) { total += check.cost; count++; } else reason = check.reason;
+      const tiles = check.tiles && check.tiles.length ? check.tiles : [[x, y]];
+      const isNew = tiles.some(([tx, ty]) => !marked.has(`${tx},${ty}`));
+      for (const [tx, ty] of tiles) if (inMap(tx, ty)) marked.set(`${tx},${ty}`, { x: tx, y: ty, ok: check.ok });
+      if (!check.ok) reason = check.reason;
+      else if (isNew) { total += check.cost; count++; size = tiles.length; }
     }
+    view.preview = [...marked.values()];
+
     const building = Sim.BUILDINGS[tool.id];
-    if (building && building.radius && tiles.length) view.radius = { x: hover[0], y: hover[1], r: building.radius };
+    const reach = building && (building.radius || (building.transit && building.transit[1]) || (building.leisure && building.leisure[1]));
+    if (reach && cursors.length) {
+      const n = Sim.sizeOf(tool.id), half = (n - 1) / 2;
+      view.radius = { x: hover[0] - ((n - 1) >> 1) + half, y: hover[1] - ((n - 1) >> 1) + half, r: reach + half };
+    }
 
     if (clientX !== undefined) { tip.dataset.x = clientX; tip.dataset.y = clientY; }
-    if (!tiles.length) { tip.hidden = true; return; }
+    if (!cursors.length) { tip.hidden = true; return; }
+    const fields = tool.id === Sim.BULLDOZE ? total / Sim.BULLDOZE_COST : count * size;
     tip.textContent = count
-      ? `${euro(total)}${count > 1 ? ` · ${count} Felder` : ''}${total > state.money && tool.id !== Sim.BULLDOZE ? ' · zu teuer' : ''}`
+      ? `${euro(total)}${fields > 1 ? ` · ${fields} Felder` : ''}${total > state.money && tool.id !== Sim.BULLDOZE ? ' · zu teuer' : ''}`
       : reason;
     tip.style.left = `${Number(tip.dataset.x || 0) + 16}px`;
     tip.style.top = `${Number(tip.dataset.y || 0) + 16}px`;
@@ -265,6 +421,68 @@
     else if (!result.built && result.reason) notice(result.reason);
     if (result.built) { updateHud(); save(); playerChanged(); }
   }
+
+  /* ---------- Stadtstufen ---------- */
+  const unlockNames = (rank) => Sim.newAt(rank).map((t) => Sim.BUILDINGS[t].name);
+
+  // Welche Ausbaustufen werden mit dieser Stadtstufe möglich?
+  const zoneNews = (rank) => Sim.LEVEL_RANK.map((needed, level) => (needed === rank && level > 1 ? level : 0)).filter(Boolean);
+
+  function describeUnlocks(rank) {
+    const parts = unlockNames(rank);
+    for (const level of zoneNews(rank)) parts.push(`Zonen dürfen auf Stufe ${level} wachsen`);
+    return parts;
+  }
+
+  function fillList(list, entries) {
+    list.textContent = '';
+    for (const entry of entries) {
+      const item = document.createElement('li');
+      item.textContent = entry;
+      list.appendChild(item);
+    }
+  }
+
+  function showLevels() {
+    const box = $('levelList');
+    box.textContent = '';
+    Sim.RANK_NAMES.forEach((name, index) => {
+      const rank = index + 1, reached = Sim.rank(state) >= rank;
+      const item = document.createElement('li');
+      item.className = reached ? 'reached' : '';
+      if (rank === Sim.rank(state)) item.classList.add('current');
+      const title = document.createElement('b');
+      const pop = index ? `ab ${Sim.MILESTONES[index - 1].pop.toLocaleString('de-DE')} Einwohnern` : 'Start';
+      title.textContent = `${reached ? '✓' : '🔒'} ${rank}. ${name}`;
+      const detail = document.createElement('span');
+      const news = rank === 1 ? ['Straßen, Zonen, Strom, Polizei, Feuerwehr, Schule, Park, Spielplatz'] : describeUnlocks(rank);
+      detail.textContent = `${pop}${news.length ? ` – ${news.join(', ')}` : ''}`;
+      item.append(title, detail);
+      box.appendChild(item);
+    });
+    keys.clear();
+    $('levels').hidden = false;
+  }
+
+  let announced = []; // Neuheiten, die das offene Fenster gerade zeigt
+
+  function celebrate(event) {
+    for (const type of event.unlocks) freshCategories.add(Sim.BUILDINGS[type].cat);
+    refreshToolbar();
+    if (state.sandbox) { toast(event.text, 'good'); return; }
+    keys.clear();
+    drag = null;
+    if ($('levelUp').hidden) announced = [];
+    announced.push(...describeUnlocks(event.rank));
+    $('levelUpTitle').textContent = `Stufe ${event.rank}: ${Sim.RANK_NAMES[event.rank - 1]}`;
+    $('levelUpText').textContent = `Glückwunsch, deine Stadt ist gewachsen! Förderung: ${euro(event.bonus)}`;
+    fillList($('levelUpList'), announced);
+    $('levelUp').hidden = false;
+  }
+
+  $('rankButton').addEventListener('click', showLevels);
+  $('levelsClose').addEventListener('click', () => { $('levels').hidden = true; });
+  $('levelUpClose').addEventListener('click', () => { $('levelUp').hidden = true; });
 
   /* ---------- Maus und Finger ---------- */
   const tileUnder = (e) => renderer.tileAt(e.clientX, e.clientY);
@@ -375,7 +593,7 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
-  const modalOpen = () => ['dialog', 'choice', 'idle'].some((id) => !$(id).hidden);
+  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp'].some((id) => !$(id).hidden);
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || modalOpen()) return;
@@ -384,7 +602,9 @@
     if (PAN_KEYS[key]) { keys.add(key); e.preventDefault(); return; }
     if (e.code === 'Space') { e.preventDefault(); setSpeed(speed ? 0 : 1); return; }
     const found = TOOLS.find((t) => t.key.toLowerCase() === (key === 'escape' ? 'esc' : key));
-    if (found) selectTool(found);
+    if (!found) return;
+    selectTool(found);
+    showCategory(found.category && window.innerWidth >= 760 ? found.category : null);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   window.addEventListener('blur', () => keys.clear());
@@ -417,11 +637,13 @@
     $('newWarning').hidden = true;
     $('cloudError').hidden = true;
     $('disasters').checked = state.disasters;
+    $('sandbox').checked = state.sandbox;
     renderCloud();
   }
   $('menuButton').addEventListener('click', () => openDialog(true));
   $('continueButton').addEventListener('click', () => { $('dialog').hidden = true; });
   $('disasters').addEventListener('change', (e) => { state.disasters = e.target.checked; save(); playerChanged(); });
+  $('sandbox').addEventListener('change', (e) => { state.sandbox = e.target.checked; save(); playerChanged(); updateHud(); });
   $('newButton').addEventListener('click', async () => {
     // Zweiter Klick nötig, wenn dabei eine Stadt verloren ginge
     if (!$('newButton').dataset.armed) {
@@ -441,7 +663,8 @@
     newCity();
     save();
     $('dialog').hidden = true;
-    selectTool(TOOLS[1]);
+    showCategory(null);
+    selectTool(TOOLS.find((t) => t.id === T.ROAD));
   });
 
   /* ---------- Online-Speichern ---------- */
@@ -718,65 +941,12 @@
     if (linked && sync) loadByCode(linked);
   });
 
-  /* ---------- Verkehr (nur Optik) ---------- */
-  const cars = [];
-  const CAR_COLORS = ['#e8483b', '#f4f4f2', '#2f6fd6', '#f2c318', '#33363d', '#3fae6a'];
-  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  const isRoad = (x, y) => inMap(x, y) && state.type[y * Sim.SIZE + x] === T.ROAD;
-
-  function nextDir(car) {
-    const options = DIRS.filter(([dx, dy]) => isRoad(car.x + dx, car.y + dy));
-    const forward = options.filter(([dx, dy]) => !(dx === -car.dx && dy === -car.dy));
-    const list = forward.length ? forward : options;
-    return list[Math.floor(Math.random() * list.length)];
-  }
-
-  function updateCars(dt) {
-    const roads = [];
-    for (let i = 0; i < state.type.length; i++) if (state.type[i] === T.ROAD) roads.push(i);
-    const wanted = Math.min(110, Math.floor(state.stats.pop / 25), roads.length);
-    while (cars.length < wanted) {
-      const i = roads[Math.floor(Math.random() * roads.length)];
-      cars.push({
-        x: i % Sim.SIZE, y: (i / Sim.SIZE) | 0, dx: 0, dy: 0, t: 1,
-        color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]
-      });
-    }
-    cars.length = Math.min(cars.length, wanted);
-    view.cars.clear();
-
-    for (let k = cars.length - 1; k >= 0; k--) {
-      const car = cars[k];
-      if (speed) car.t += dt * 0.0016;
-      if (car.t >= 1) {
-        car.x += car.dx;
-        car.y += car.dy;
-        car.t = 0;
-        const dir = isRoad(car.x, car.y) ? nextDir(car) : null;
-        if (!dir) { cars.splice(k, 1); continue; }
-        [car.dx, car.dy] = dir;
-      }
-      // Zeichnen auf der Kachel, auf der sich das Auto gerade befindet; Rechtsverkehr
-      const second = car.t >= 0.5;
-      const tx = car.x + (second ? car.dx : 0), ty = car.y + (second ? car.dy : 0);
-      if (!isRoad(tx, ty)) continue;
-      const along = second ? car.t - 1 : car.t;
-      const i = ty * Sim.SIZE + tx;
-      if (!view.cars.has(i)) view.cars.set(i, []);
-      view.cars.get(i).push({
-        u: car.dx * along - car.dy * 0.17,
-        v: car.dy * along + car.dx * 0.17,
-        alongU: car.dx !== 0,
-        color: car.color
-      });
-    }
-  }
-
   /* ---------- Spielschleife ---------- */
   function step() {
     const events = Sim.tick(state);
     for (const event of events) {
-      if (event.x === undefined) toast(event.text, event.kind);
+      if (event.kind === 'level') celebrate(event);
+      else if (event.x === undefined) toast(event.text, event.kind);
       else {
         marker = { x: event.x, y: event.y, until: performance.now() + 9000 };
         toast(`${event.text} (zum Ansehen klicken)`, event.kind, () => renderer.centerOn(event.x, event.y));
@@ -803,7 +973,7 @@
     }
     if (keys.size) clampCamera();
 
-    updateCars(dt);
+    Object.assign(view, vehicles.update(state, dt, speed > 0 && !modalOpen()));
     view.markers = marker && time < marker.until ? [marker] : [];
     renderer.draw(state, view, time);
     if (time - miniClock > 200) { miniClock = time; renderer.drawMinimap(state, minimap, view.overlay); }

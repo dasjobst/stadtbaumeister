@@ -46,10 +46,10 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 20px;
-  padding: 8px 14px;
+  gap: 6px 14px;
+  padding: 8px 12px;
 }
-.stat { display: flex; flex-direction: column; min-width: 78px; }
+.stat { display: flex; flex-direction: column; min-width: 66px; }
 .stat .label { font-size: 11px; color: #9fb0c0; }
 .stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .stat small { font-size: 11px; color: #9fb0c0; min-height: 15px; }
@@ -65,9 +65,9 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
 .com i { background: #4a90f0; }
 .ind i { background: #e8b012; }
 
-.tax { min-width: 110px; }
+.tax { min-width: 96px; }
 .tax .label b { font-size: 11px; color: #eef2f5; }
-.tax input { width: 110px; accent-color: #e0a82e; }
+.tax input { width: 96px; accent-color: #e0a82e; }
 .speeds { display: flex; gap: 3px; margin-left: auto; }
 .speeds button { padding: 5px 8px; font-size: 11px; min-width: 34px; }
 
@@ -90,6 +90,55 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
 #tools .cost { display: block; font-size: 11px; opacity: .7; }
 #tools kbd { font: 10px monospace; opacity: .55; }
 
+/* Kategorien und Auswahlfeld */
+#tools button.category { position: relative; }
+#tools button.category.open { background: #46607a; border-color: #8fb4d8; }
+#tools button .arrow { opacity: .6; font-size: 16px; line-height: 1; }
+#tools .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: #ff6a4d; }
+#tools button.fresh .dot { display: block; }
+#flyout {
+  position: fixed;
+  left: 184px;
+  top: var(--top, 76px);
+  max-height: calc(100% - var(--top, 76px) - 60px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  width: 196px;
+  z-index: 2;
+}
+#flyout button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 4px 8px; flex: none; }
+#flyout .swatch { flex: none; width: 13px; height: 13px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .4); }
+#flyout .name { flex: 1; font-size: 13px; line-height: 1.15; }
+#flyout .cost { display: block; font-size: 11px; opacity: .7; }
+#flyout kbd { font: 10px monospace; opacity: .55; }
+#flyout button.locked { opacity: .5; }
+#toolText { font-size: 12px; color: #c8d4de; padding: 4px 4px 2px; }
+#toolText:empty { display: none; }
+
+/* Stadtstufe */
+button.level { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: left; min-width: 146px; padding: 3px 9px; }
+button.level #rank { font-size: 13px; font-weight: 600; }
+button.level small { font-size: 10px; color: #9fb0c0; }
+.progress { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: #e0a82e; }
+#levelList { list-style: none; margin: 10px 0 14px; display: flex; flex-direction: column; gap: 6px; }
+#levelList li { padding: 7px 10px; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+#levelList li.reached { background: rgba(70, 170, 100, .16); }
+#levelList li.current { outline: 2px solid #e0a82e; }
+#levelList b, #levelList span { display: block; }
+#levelList span { font-size: 12px; color: #b8c6d2; }
+#levelUp h3 { font-size: 14px; margin-top: 6px; }
+#levelUpList { margin: 6px 0 16px 20px; }
+
+#info .sub { font-size: 12px; color: #b8c6d2; margin-bottom: 6px; }
+#info h3 { font-size: 13px; margin: 8px 0 2px; }
+#info .checks { list-style: none; font-size: 12px; }
+#info .checks .ok { color: #82e08f; }
+#info .checks .open { color: #ffb3a8; }
+
 /* Übersichtskarte */
 #side {
   position: fixed;
@@ -108,7 +157,9 @@ button.active, button.primary { background: #e0a82e; border-color: #f5c45a; colo
   position: fixed;
   right: 8px;
   top: var(--top, 76px);
-  width: 240px;
+  max-height: calc(100% - var(--top, 76px) - 180px);
+  overflow-y: auto;
+  width: 248px;
   padding: 10px 12px;
   font-size: 13px;
 }
@@ -230,7 +281,22 @@ input[type="text"] {
     overflow-x: auto;
   }
   #tools button { flex: none; }
-  #tools kbd { display: none; }
+  #tools kbd, #tools .arrow { display: none; }
+  #flyout {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 74px;
+    width: auto;
+    max-height: 46%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #flyout kbd { display: none; }
+  #toolText { grid-column: 1 / -1; }
+  button.level { min-width: 0; }
+  button.level small { display: none; }
+  #info { max-height: 52%; }
   #side { display: none; }
   #messages { left: 8px; right: 8px; bottom: 64px; }
   #advice { font-size: 12px; }

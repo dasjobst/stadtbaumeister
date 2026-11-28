@@ -1,0 +1,231 @@
+/* Stadtbaumeister – Autos, Züge, Schiffe und Flugzeuge (nur Optik, ändert nichts am Spiel) */
+(function (root) {
+  'use strict';
+  const { T } = root.Sim;
+  const N = root.Sim.SIZE;
+
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const CAR_COLORS = ['#e8483b', '#f4f4f2', '#2f6fd6', '#f2c318', '#33363d', '#3fae6a'];
+  const WAGONS = 4;
+  const WAGON_GAP = 0.44;
+
+  const inMap = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+  const any = (list) => list[Math.floor(Math.random() * list.length)];
+
+  function create() {
+    const cars = [];
+    const trains = [];
+    const boats = [];
+    let plane = null;
+    let nextPlane = 4000;
+    const frame = { cars: new Map(), trains: new Map(), boats: new Map(), plane: null };
+
+    function reset() {
+      cars.length = trains.length = boats.length = 0;
+      plane = null;
+      nextPlane = 4000;
+    }
+
+    const put = (map, key, item) => {
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(item);
+    };
+
+    /* ---------- Autos ---------- */
+    function updateCars(s, dt, moving, roads) {
+      const isRoad = (x, y) => inMap(x, y) && root.Sim.isRoad(s.type[y * N + x]);
+      const turn = (car) => {
+        const options = DIRS.filter(([dx, dy]) => isRoad(car.x + dx, car.y + dy));
+        const forward = options.filter(([dx, dy]) => !(dx === -car.dx && dy === -car.dy));
+        return any(forward.length ? forward : options);
+      };
+      const wanted = Math.min(160, Math.floor(s.stats.pop / 22), roads.length);
+      let tries = 0;
+      while (cars.length < wanted && tries++ < 200) {
+        const i = any(roads);
+        // Auf vollen Straßen sind mehr Autos unterwegs
+        if (Math.random() > 0.3 + s.traffic[i] * 0.7) continue;
+        cars.push({ x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, lane: Math.random(), color: any(CAR_COLORS) });
+      }
+      cars.length = Math.min(cars.length, wanted);
+
+      for (let k = cars.length - 1; k >= 0; k--) {
+        const car = cars[k];
+        if (moving) {
+          const here = isRoad(car.x, car.y) ? s.traffic[car.y * N + car.x] : 0;
+          car.t += (dt * 0.0016) / (1 + Math.max(0, here - 0.8) * 2.5);
+        }
+        if (car.t >= 1) {
+          car.x += car.dx;
+          car.y += car.dy;
+          car.t = 0;
+          const dir = isRoad(car.x, car.y) ? turn(car) : null;
+          if (!dir) { cars.splice(k, 1); continue; }
+          [car.dx, car.dy] = dir;
+        }
+        // Gezeichnet wird auf der Kachel, auf der sich das Auto gerade befindet; Rechtsverkehr
+        const second = car.t >= 0.5;
+        const tx = car.x + (second ? car.dx : 0), ty = car.y + (second ? car.dy : 0);
+        if (!isRoad(tx, ty)) continue;
+        const along = second ? car.t - 1 : car.t;
+        const i = ty * N + tx;
+        const side = s.type[i] === T.AVENUE ? (car.lane < 0.5 ? 0.15 : 0.31) : 0.17;
+        put(frame.cars, i, {
+          u: car.dx * along - car.dy * side,
+          v: car.dy * along + car.dx * side,
+          alongU: car.dx !== 0,
+          color: car.color
+        });
+      }
+    }
+
+    /* ---------- Züge ---------- */
+    function updateTrains(s, dt, moving) {
+      const isRail = (x, y) => inMap(x, y) && root.Sim.isRail(s.type[y * N + x]);
+      // Startpunkte: Gleise neben arbeitenden Bahnhöfen
+      const stops = [];
+      let stations = 0;
+      for (let i = 0; i < s.type.length; i++) {
+        if (s.type[i] !== T.STATION || !s.active[i]) continue;
+        if (!s.part[i]) stations++;
+        for (const [dx, dy] of DIRS) if (isRail((i % N) + dx, ((i / N) | 0) + dy)) stops.push([(i % N) + dx, ((i / N) | 0) + dy]);
+      }
+      const wanted = stops.length ? Math.min(3, stations) : 0;
+      while (trains.length < wanted) {
+        const start = any(stops);
+        // route[0] ist das Ziel, dahinter liegen die zuletzt befahrenen Felder
+        trains.push({ route: [start, start], t: 1 });
+      }
+      trains.length = Math.min(trains.length, wanted);
+
+      for (let k = trains.length - 1; k >= 0; k--) {
+        const train = trains[k];
+        if (train.route.some(([x, y]) => !isRail(x, y))) { trains.splice(k, 1); continue; }
+        if (moving) train.t += dt * 0.0024;
+        if (train.t >= 1) {
+          const [x, y] = train.route[0], [px, py] = train.route[1];
+          const dx = x - px, dy = y - py;
+          const options = DIRS.filter(([ax, ay]) => isRail(x + ax, y + ay));
+          if (!options.length) { trains.splice(k, 1); continue; }
+          const straight = options.find(([ax, ay]) => ax === dx && ay === dy);
+          const onwards = options.filter(([ax, ay]) => !(ax === -dx && ay === -dy));
+          const [ax, ay] = straight || any(onwards.length ? onwards : options);
+          train.route.unshift([x + ax, y + ay]);
+          train.route.length = Math.min(train.route.length, 5);
+          train.t = 0;
+        }
+        for (let w = 0; w < WAGONS; w++) {
+          let behind = train.t - w * WAGON_GAP, segment = 1;
+          while (behind < 0 && segment < train.route.length - 1) { behind += 1; segment++; }
+          if (behind < 0) continue;
+          const [ax, ay] = train.route[segment], [bx, by] = train.route[segment - 1];
+          const x = ax + (bx - ax) * behind, y = ay + (by - ay) * behind;
+          const tx = Math.round(x), ty = Math.round(y);
+          if (!isRail(tx, ty)) continue;
+          put(frame.trains, ty * N + tx, { u: x - tx, v: y - ty, alongU: ax !== bx, head: w === 0 });
+        }
+      }
+      for (const list of frame.trains.values()) list.sort((a, b) => a.u + a.v - b.u - b.v);
+    }
+
+    /* ---------- Schiffe ---------- */
+    function updateBoats(s, dt, moving) {
+      const open = (x, y) => {
+        const tx = Math.floor(x), ty = Math.floor(y);
+        return inMap(tx, ty) && s.terrain[ty * N + tx] === 1 && s.type[ty * N + tx] === 0;
+      };
+      // freies Wasser rund um Häfen und Yachthäfen
+      const homes = [];
+      let wanted = 0;
+      for (let i = 0; i < s.type.length; i++) {
+        const type = s.type[i];
+        if ((type !== T.MARINA && type !== T.HARBOR) || s.part[i] || !s.active[i]) continue;
+        wanted += type === T.MARINA ? 3 : 2;
+        const x = i % N, y = (i / N) | 0;
+        for (let dy = -3; dy <= 4; dy++) {
+          for (let dx = -3; dx <= 4; dx++) {
+            if (open(x + dx + 0.5, y + dy + 0.5)) homes.push({ x: x + dx + 0.5, y: y + dy + 0.5, sail: type === T.MARINA });
+          }
+        }
+      }
+      wanted = homes.length ? Math.min(8, wanted) : 0;
+      while (boats.length < wanted) {
+        const home = any(homes);
+        boats.push({
+          x: home.x, y: home.y, heading: Math.random() * Math.PI * 2, sail: home.sail,
+          hull: home.sail ? '#f2f1ea' : any(['#8d3b32', '#2f4a68', '#3d4a52'])
+        });
+      }
+      boats.length = Math.min(boats.length, wanted);
+
+      for (let k = boats.length - 1; k >= 0; k--) {
+        const boat = boats[k];
+        if (!open(boat.x, boat.y)) { boats.splice(k, 1); continue; }
+        if (moving) {
+          const speed = dt * (boat.sail ? 0.00045 : 0.0006);
+          const nx = boat.x + Math.cos(boat.heading) * speed, ny = boat.y + Math.sin(boat.heading) * speed;
+          // Vor dem Ufer abdrehen
+          if (open(boat.x + Math.cos(boat.heading) * 0.8, boat.y + Math.sin(boat.heading) * 0.8) && open(nx, ny)) {
+            boat.x = nx;
+            boat.y = ny;
+            boat.heading += (Math.random() - 0.5) * 0.02;
+          } else boat.heading += dt * 0.003;
+        }
+        const tx = Math.floor(boat.x), ty = Math.floor(boat.y);
+        const u = boat.x - tx - 0.5, v = boat.y - ty - 0.5;
+        // Richtung vom Karten- ins Bildschirmmaß umrechnen
+        const sx = Math.cos(boat.heading) - Math.sin(boat.heading);
+        const sy = (Math.cos(boat.heading) + Math.sin(boat.heading)) * 0.5;
+        put(frame.boats, ty * N + tx, {
+          dx: (u - v) * 32, dy: (u + v) * 16, heading: Math.atan2(sy * 2, sx), sail: boat.sail, hull: boat.hull
+        });
+      }
+    }
+
+    /* ---------- Flugzeug ---------- */
+    function updatePlane(s, dt, moving) {
+      let airport = -1;
+      for (let i = 0; i < s.type.length; i++) {
+        if (s.type[i] === T.AIRPORT && !s.part[i] && s.active[i]) { airport = i; break; }
+      }
+      if (airport < 0) { plane = null; return; }
+      if (!moving) return;
+      if (!plane) {
+        nextPlane -= dt;
+        if (nextPlane <= 0) {
+          plane = { age: 0, landing: Math.random() < 0.4 };
+          nextPlane = 9000 + Math.random() * 9000;
+        }
+        return;
+      }
+      plane.age += dt;
+      const progress = plane.age / 11000;
+      if (progress >= 1) { plane = null; return; }
+      // Die Startbahn verläuft entlang der u-Achse
+      const flown = (plane.landing ? progress - 1 : progress) * 46;
+      const x = (airport % N) + 2 + flown + (plane.landing ? 0.8 : -0.8);
+      const y = ((airport / N) | 0) + 3.2;
+      const climb = Math.max(0, Math.abs(flown) - 2.5);
+      frame.plane = { x: (x - y) * 32, y: (x + y) * 16, height: 6 + Math.min(260, climb * climb * 1.1), angle: Math.PI / 4 };
+    }
+
+    // Liefert, was in diesem Bild zu sehen ist
+    function update(s, dt, moving) {
+      frame.cars.clear();
+      frame.trains.clear();
+      frame.boats.clear();
+      frame.plane = null;
+      const roads = [];
+      for (let i = 0; i < s.type.length; i++) if (root.Sim.isRoad(s.type[i])) roads.push(i);
+      updateCars(s, dt, moving, roads);
+      updateTrains(s, dt, moving);
+      updateBoats(s, dt, moving);
+      updatePlane(s, dt, moving);
+      return frame;
+    }
+
+    return { update, reset };
+  }
+
+  root.Vehicles = { create };
+})(window);
