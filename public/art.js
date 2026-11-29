@@ -772,7 +772,8 @@
       const [u, v, start] = curve;
       ctx.beginPath();
       ctx.arc(u, v, 0.5 + half, start, start + Math.PI / 2);
-      ctx.arc(u, v, 0.5 - half, start + Math.PI / 2, start, true);
+      // Die Gehwege der Allee sind breiter als die halbe Kachel; ein negativer Radius bricht das Zeichnen ab
+      ctx.arc(u, v, Math.max(0, 0.5 - half), start + Math.PI / 2, start, true);
       ctx.closePath();
       ctx.fill();
       return;
