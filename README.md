@@ -18,8 +18,8 @@ Ohne Build-Schritt; die Grafik entsteht vollständig per Code.
 | 1 Siedlung | – | Straße, Zonen, Kohle, Windrad, Aufforsten, Polizei, Feuerwehr, Schule, Park, Spielplatz |
 | 2 Dorf | 100 | Bushaltestelle, Fahrradstation, Solarpark, Kläranlage, Recyclinghof, Sportplatz, Marktplatz, Kino |
 | 3 Kleinstadt | 500 | U-Bahn, E-Ladepark, Allee, Gleis, Bahnhof, Batteriespeicher, Wasserkraft, Offshore-Wind, Biogas, Krankenhaus, Freibad, Stadtpark, Yachthafen, Theater |
-| 4 Stadt | 2.000 | Geothermie, Gaskraftwerk, Müllheizkraftwerk, Umwelt-Campus, Vertikale Farm, Hafen, Universität, Zoo, Museum, Stadion |
-| 5 Großstadt | 5.000 | Wasserstoffwerk, Flughafen, Freizeitpark |
+| 4 Stadt | 2.000 | Geothermie, Gaskraftwerk, Müllheizkraftwerk, Umwelt-Campus, Vertikale Farm, Hafen, Universität, Zoo, Museum, Stadion, Hotel, Rechenzentrum |
+| 5 Großstadt | 5.000 | Wasserstoffwerk, Flughafen, Freizeitpark, Messegelände, Kongresszentrum, Technologiepark, Konzerthaus |
 | 6 Metropole | 12.000 | Fernsehturm |
 | 7 Weltstadt | 25.000 | – (Zielstufe) |
 
@@ -74,6 +74,42 @@ Beschreibung, Statistik, Kartenbeschriftung und Einwohnerstimmen nennen die neue
 | Solarpark | 3 Solarfeld |
 | Krankenhaus | 2 Klinikum |
 | Universität | 2 Universitätscampus |
+
+## Wirtschaft
+
+| Gebäude | Wirkung |
+| --- | --- |
+| Messegelände | Gäste, Einnahmen und Nachfrage nach Gewerbe. Die Messen wechseln jedes Vierteljahr. Fernbahn bringt 20 % mehr Gäste, ein Internationaler Flughafen 35 %. |
+| Kongresszentrum | Gäste; das Vertrauen der Rathäuser wächst schneller (mit genug Betten um 25 %, ausgebaut bis 60 %). |
+| Hotel | Betten für Messen, Kongresse und Besucher. Belegte Betten bringen Geld. |
+| Technologiepark | Industrie stößt 10 % weniger aus (ausgebaut bis 28 %). Lizenzen je Arbeitsplatz der Industriestufe 5. Höchstens 10 Felder von einer Universität. |
+| Rechenzentrum | Einnahmen bei hohem Strombedarf. Die Abwärme heizt Wohnungen im Umkreis. |
+
+- **Betten:** Gibt es gar keine, kommen zu Messen und Kongressen nur 40 % der Gäste.
+- Von mehreren Messen, Kongresszentren, Technologieparks oder Rechenzentren zählt das größte ganz, jedes
+  weitere weniger. Bei der Sauberkeit und beim Vertrauen zählt nur das beste.
+- Die Einnahmen stehen in der Abrechnung als eigener Posten.
+
+## Ausbauen
+
+Mit **Ansehen** anklicken: Das Fenster zeigt den nächsten Ausbau mit Preis, neuem Unterhalt, neuem
+Stromverbrauch und allen Bedingungen (etwa Stadtstufe, Hotelbetten, Fernanschluss oder Ökostrom). Ab 20.000 €
+fragt der Knopf nach. Das Gebäude sieht danach anders aus. Ein Ausbau lässt sich nicht rückgängig machen;
+nach einem Abriss beginnt man wieder von vorn.
+
+| Gebäude | Stufe 2 | Stufe 3 |
+| --- | --- | --- |
+| Messehallen | Internationale Messe (60.000 €) | Weltausstellung (250.000 €) |
+| Kongresszentrum | Internationales Kongresszentrum (45.000 €) | Gipfelzentrum (150.000 €) |
+| Stadthotel | Hotelturm (14.000 €) | Grandhotel (45.000 €) |
+| Technologiepark | Innovationsviertel (40.000 €) | Zukunftslabor (120.000 €) |
+| Rechenzentrum | Großrechenzentrum (35.000 €) | KI-Rechenzentrum (120.000 €) |
+| Konzerthaus | Philharmonie (35.000 €) | Opernhaus (120.000 €) |
+| Schule | Gesamtschule (5.000 €) | Bildungscampus (25.000 €) |
+| Museum | Museumsquartier (18.000 €) | Nationalmuseum (110.000 €) |
+| Stadion | Arena (40.000 €) | Olympiapark (160.000 €) |
+
+Die Bedingungen, Preise und Werte stehen in `public/upgrades.js`.
 
 ## Statistik und Stimmen
 
@@ -192,6 +228,7 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | `public/region.js` | Großanlagen, Nachbarstädte und Handelsangebote |
 | `public/relations.js` | Rathäuser, Vertrauen, Vorhaben und Ausprägungen |
 | `public/personas.js` | die zehn Menschen: Biografien und was gespeichert wird |
+| `public/upgrades.js` | Ausbaustufen: Preise, Bedingungen und Werte; die Messen |
 | `public/sim.js` | Spiellogik, läuft auch in Node |
 | `public/report.js` | Gebäudestatistik, Handelsübersicht, Stimmen der Einwohner |
 | `public/people.js` | Einzug, laufende Berichte, Beobachtungen |
@@ -203,6 +240,7 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | `public/art-civic.js` | Verkehrs-, Freizeit- und Unterhaltungsbauten |
 | `public/art-eco.js` | U-Bahn-Station, saubere Energie und Umwelttechnik |
 | `public/art-units.js` | umgebaute Gebäude der Großanlagen |
+| `public/art-business.js` | Wirtschaftsbauten, Konzerthaus und alle Ausbaustufen |
 | `public/landscape.js` | Wiese, Wald, Ufer und Wasser |
 | `public/render.js` | Bildaufbau, Schatten, Nacht, Untergrund, Bewegtes |
 | `public/vehicles.js` | Autos, Menschen, Züge, U-Bahnen, Schiffe, Flugzeuge |
@@ -217,14 +255,15 @@ npm install
 npm test
 ```
 
-Gespeichert wird in Format 6; ältere Spielstände lassen sich weiter laden, neue aber nicht mehr mit einer
-älteren, noch offenen Seite.
+Gespeichert wird in Format 6, mit Wirtschaftsbauten, Konzerthaus oder Ausbaustufen in Format 7. Ältere
+Spielstände lassen sich weiter laden. Eine ältere, noch offene Seite kann Format 7 nicht lesen.
 
-Getestet werden die Spielregeln (auch das Laden alter Spielstände), Statistiken und Stimmen, die zehn
+Getestet werden die Spielregeln (auch das Laden alter Spielstände und jede Ausbaustufe), alle Zeichnungen
+von Straßen, Gleisen und Gebäuden, Statistiken und Stimmen, die zehn
 Menschen mit ihren Chats sowie zwei Geräte und die KI-Funktion gegen die echten Server-Funktionen (Node 24,
 Anfragen an Anthropic werden abgefangen). Die Typ-Nummern in `sim.js` sowie die Reihenfolge der Listen in
-`region.js`, `relations.js`, `personas.js` und der Förderungen und Etats stehen in Spielständen: nur hinten
-anfügen.
+`region.js`, `relations.js`, `personas.js`, die Stufen in `upgrades.js` und die Förderungen und Etats stehen
+in Spielständen: nur hinten anfügen.
 `public/index.html` lässt sich auch direkt öffnen, dann ohne Online-Speichern.
 
 Ein Push nach `main` veröffentlicht die Seite über Netlify.

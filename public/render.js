@@ -118,7 +118,8 @@
     }
 
     // Größen für Gebäude mit n × n Feldern; `extra` ist die Höhe über dem Grundstück
-    const HEIGHTS = { [T.STATION]: 124, [T.HOSPITAL]: 124, [T.HARBOR]: 124, [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125 };
+    const HEIGHTS = { [T.STATION]: 124, [T.HOSPITAL]: 124, [T.HARBOR]: 124, [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125,
+      [T.FAIRGROUND]: 200, [T.CONGRESS]: 130, [T.HOTEL]: 150, [T.TECHPARK]: 130, [T.CONCERTHALL]: 120, [T.STADIUM]: 150 };
     const groundSize = (n) => (n === 1 ? GROUND : { w: n * 64 + 16, h: n * 32 + 28, x: n * 32 + 8, y: n * 16 + 14 });
     function solidSize(what) {
       const n = what.size || 1;
@@ -282,8 +283,9 @@
     const shape = unit
       ? `${unit.tier}${unit.lead ? 'h' : 'f'}${['east', 'west', 'north', 'south'].map((side) => (unit[side] ? 1 : 0)).join('')}`
       : '';
-    return sprite(`k${type}.${look}.${powered ? 1 : 0}.${shape}`,
-      { kind: 'civic', type, size, variant: look, powered, look: unit }, night);
+    const stage = s.stage[i];
+    return sprite(`k${type}.${look}.${powered ? 1 : 0}.${shape}.${stage}`,
+      { kind: 'civic', type, size, variant: look, powered, look: unit, stage }, night);
     }
 
     const leafyRoad = (s, i) => s.terrain[i] !== TERRAIN.WATER && s.type[i] === T.ROAD &&
@@ -1189,7 +1191,7 @@
     /* ---------- Übersichtskarte ---------- */
     const CATEGORY_COLORS = {
       traffic: '#8d8f96', subway: '#1560b8', utility: '#26262a', eco: '#35c4a0', service: '#2f5fd0',
-      leisure: '#a6e67c', fun: '#e064c8'
+      leisure: '#a6e67c', fun: '#e064c8', business: '#b69cff'
     };
     const MAP_COLORS = {
       [T.ROAD]: '#55565c', [T.AVENUE]: '#3c3d44', [T.CROSSING]: '#55565c', [T.RAIL]: '#7a5a42',

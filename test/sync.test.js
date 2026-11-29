@@ -234,6 +234,33 @@ async function main() {
     assert.strictEqual((await call('/api/city', { method: 'PUT', headers: good, body: huge })).status, 413);
   });
 
+  await test('Eine Stadt mit Ausbaustufen (Format 7) geht online und kommt vollständig an', async () => {
+    const maker = device('Messestadt', 33), other = device('Zweitgerät', 44);
+    maker.state.sandbox = true;
+    maker.state.money = 1e6;
+    maker.state.terrain.fill(0);
+    Sim.recompute(maker.state);
+    assert.ok(Sim.build(maker.state, [[20, 21]], Sim.T.ROAD).built);
+    assert.ok(Sim.build(maker.state, [[20, 19]], Sim.T.HOTEL).built);
+    maker.state.stage.set([1, 1], 19 * Sim.SIZE + 20);
+    maker.state.stage.set([1, 1], 20 * Sim.SIZE + 20);
+    Sim.recompute(maker.state);
+    const text = Sim.serialize(maker.state);
+    assert.strictEqual(JSON.parse(text).version, 7);
+    assert.strictEqual(await maker.sync.enable(), 'saved');
+    other.sync.adopt(maker.sync.code, await other.sync.fetchCity(maker.sync.code));
+    assert.strictEqual(Sim.serialize(other.state), text);
+    assert.strictEqual(Sim.nameOf(other.state, 19 * Sim.SIZE + 20), 'Hotelturm');
+    const send = (save) => call('/api/city', {
+      method: 'PUT', headers: { authorization: `Bearer ${CloudSync.newCode()}` },
+      body: JSON.stringify({ baseRev: 0, writeId: 'format-sieben-test', save })
+    });
+    const broken = JSON.parse(text);
+    delete broken.stage;
+    assert.strictEqual((await send(JSON.stringify(broken))).status, 400, 'ohne Stufen');
+    assert.strictEqual((await send(JSON.stringify({ ...JSON.parse(text), version: 8 }))).status, 400, 'unbekanntes Format');
+  });
+
   await test('Unbekannter Code ändert auf dem Gerät nichts', async () => {
     const other = device('Tablet', 33);
     const before = Sim.serialize(other.state);

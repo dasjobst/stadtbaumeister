@@ -54,9 +54,10 @@
     function renderBudget() {
       const s = state(), budget = Sim.computeBudget(s);
       const other = budget.upkeep - budget.admin - budget.programs - budget.imports - budget.subsidies;
-      const taxes = budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade;
+      const taxes = budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade - budget.business;
       const rows = [
-        ['Steuern', taxes], ['Handel', budget.trade], ['Eintritt, Fahrgeld, Gebühren', budget.tickets + budget.fares + budget.fees],
+        ['Steuern', taxes], ['Handel', budget.trade], ['Messe, Kongresse, Hotels, Technik', budget.business],
+        ['Eintritt, Fahrgeld, Gebühren', budget.tickets + budget.fares + budget.fees],
         ['Klimafonds', budget.fund], ['Unterhalt', -other], ['Verwaltung', -budget.admin],
         ['Umweltprogramme', -budget.programs], ['Förderungen', -budget.subsidies], ['Einkauf', -budget.imports]
       ];

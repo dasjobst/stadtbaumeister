@@ -931,6 +931,9 @@
     people(-0.2, 0.45, 0.2, 0.95, 8);
   }
 
+  // Bausteine, die auch andere Zeichen-Dateien nutzen
+  root.Art.parts = { plot, meadow, paved, water, pathway, disc, ring, people, parasol, flag, flatRoof, hipRoof, dome, portico, steps, tier };
+
   Object.assign(root.Art.civic, {
     [T.BUS]: busStop, [T.STATION]: station, [T.HARBOR]: harbor, [T.AIRPORT]: airport,
     [T.SOLAR]: solarPark, [T.GAS]: gasPlant, [T.HOSPITAL]: hospital, [T.UNIVERSITY]: university,

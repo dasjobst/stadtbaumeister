@@ -1048,7 +1048,7 @@
   /*
    * target: { ground, solid, shadows: [], emitters: [] }; Lichter und Laternen kommen dazu
    * what:   { kind, type, level, design, powered, links, railLinks, bridge, avenue, variant, size,
-   *           solar, greenRoof, leafy, look }
+   *           solar, greenRoof, leafy, look, stage }
    */
   function paint(target, what) {
     layers = target;
@@ -1065,7 +1065,7 @@
     else if (kind === 'forest') forest();
     else if (kind === 'rubble') rubble();
     else if (kind === 'site') site(level, what.size);
-    else if (kind === 'civic') civic[type](powered, variant, what.look);
+    else if (kind === 'civic') civic[type](powered, variant, what.look, what.stage || 0);
     else if (level === 0) emptyPlot(type);
     else root.ArtZones.design(type, level, what.design).paint(powered);
     if (kind === 'zone' && level && (layers.deco.solar || layers.deco.green)) decorateRoofs();

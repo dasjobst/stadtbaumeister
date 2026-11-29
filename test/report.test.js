@@ -27,7 +27,8 @@ test('Jedes Gebäude hat eine lesbare Statistik, auch frisch gebaut und ohne Str
     const b = Sim.BUILDINGS[type];
     if (b.onWater) for (let y = 18; y < 26; y++) for (let x = 18; x < 26; x++) s.terrain[y * 56 + x] = 1;
     if (b.needsWater) for (let y = 18; y < 26; y++) s.terrain[y * 56 + 20 - ((Sim.sizeOf(type) - 1) >> 1) - 1] = 1;
-    if (b.needsRoad) Sim.build(s, [[20, 21]], T.ROAD);
+    if (b.needsRoad) Sim.build(s, [[20, 20 - ((Sim.sizeOf(type) - 1) >> 1) + Sim.sizeOf(type)]], T.ROAD);
+    if (b.near) Sim.build(s, [[30, 20]], b.near[0]);
     assert.ok(Sim.build(s, [[20, 20]], type).built, b.name);
     const a = Sim.anchorOf(s, 20 * 56 + 20);
     for (let k = 0; k < 3; k++) {

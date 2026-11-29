@@ -256,7 +256,7 @@
 
   /*
    * Ein Monat Nachbarschaft. `env` beschreibt, was die Stadt gerade ausmacht:
-   * { mayTrade, strength(id), rail(id), eco, coal, dirty, pop }. Der Spielzufall bleibt unberührt.
+   * { mayTrade, strength(id), rail(id), eco, coal, dirty, congress, pop }. Der Spielzufall bleibt unberührt.
    */
   function month(s, env) {
     const news = [];
@@ -280,7 +280,8 @@
         tie.months = Math.min(9999, tie.months + 1);
       }
       // Je enger die Freundschaft, desto langsamer wächst sie; ohne Kontakt kühlt sie ab
-      if (gain > 0) shift(s, id, gain * (1 - tie.trust / 130), news);
+      // Ein Kongresszentrum bringt die Rathäuser zusammen
+      if (gain > 0) shift(s, id, gain * (1 + (env.congress || 0)) * (1 - tie.trust / 130), news);
       else if (gain < 0) shift(s, id, gain, news);
       else if (tie.trust > START_TRUST) shift(s, id, -0.2, news);
 

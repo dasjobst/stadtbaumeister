@@ -8,7 +8,7 @@
 
   const CATEGORY_COLORS = {
     zone: '#43c25b', traffic: '#8d8f96', subway: '#2f8ff0', utility: '#e8c13a', eco: '#2fc29a',
-    service: '#4a7fd8', leisure: '#8fd864', fun: '#d862bd'
+    service: '#4a7fd8', leisure: '#8fd864', fun: '#d862bd', business: '#9a78e8'
   };
   // Reihenfolge im Menü
   const MENU = {
@@ -19,7 +19,8 @@
     eco: [T.PLANT, T.SEWAGE, T.RECYCLING, T.WTE, T.CAMPUS, T.VFARM, T.HYDROGEN],
     service: [T.POLICE, T.FIRE, T.SCHOOL, T.HOSPITAL, T.UNIVERSITY],
     leisure: [T.PARK, T.PLAYGROUND, T.SPORTS, T.POOL, T.CITYPARK, T.MARINA, T.ZOO],
-    fun: [T.MARKET, T.CINEMA, T.THEATER, T.MUSEUM, T.STADIUM, T.FUNPARK, T.TVTOWER]
+    fun: [T.MARKET, T.CINEMA, T.THEATER, T.CONCERTHALL, T.MUSEUM, T.STADIUM, T.FUNPARK, T.TVTOWER],
+    business: [T.HOTEL, T.DATACENTER, T.FAIRGROUND, T.CONGRESS, T.TECHPARK]
   };
   const SHAPES = {
     [T.ROAD]: 'line', [T.AVENUE]: 'line', [T.RAIL]: 'line',
@@ -166,11 +167,12 @@
     const diff = budget.income - budget.upkeep;
     $('balance').textContent = `${diff >= 0 ? '+' : ''}${euro(diff)} / Monat`;
     $('balance').className = diff < 0 ? 'bad' : diff > 0 ? 'good' : '';
-    $('balance').title = `Steuern ${euro(budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade)} · ` +
+    const taxes = budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade - budget.business;
+    $('balance').title = `Steuern ${euro(taxes)} · ` +
       `Förderungen ${euro(budget.subsidies)} · ` +
       `Handel ${euro(budget.trade)} · Einkauf ${euro(budget.imports)} · ` +
       `Eintritt ${euro(budget.tickets)} · Fahrgeld ${euro(budget.fares)} · Gebühren ${euro(budget.fees)} · ` +
-      `Klimafonds ${euro(budget.fund)} · ` +
+      `Klimafonds ${euro(budget.fund)} · Messe, Hotels, Technik ${euro(budget.business)} · ` +
       `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs - budget.imports - budget.subsidies)} · Verwaltung ${euro(budget.admin)} · ` +
       `Umweltprogramme ${euro(budget.programs)}`;
     const rated = st.pop >= 100;
@@ -268,7 +270,7 @@
     if (Sim.sizeOf(state.type[i]) > 1) i = Sim.anchorOf(state, i);
     const type = state.type[i], level = state.level[i];
     const terrain = ['Wiese', 'Wasser', 'Wald'][state.terrain[i]];
-    const b = Sim.BUILDINGS[type];
+    const b = Sim.BUILDINGS[type] && Sim.defOf(state, i);
     let title = type === T.NONE ? terrain : b.name;
     if (type === T.ROAD && state.terrain[i] === 1) title = 'Brücke';
     let subtitle = '', hint = '', report = null;
@@ -294,12 +296,15 @@
       else rows.push(['Unterhalt', `${b.upkeep.toLocaleString('de-DE')} € / Monat`]);
       if (report) title = report.title;
       // Eine Großanlage hat ihre eigene Beschreibung
-      subtitle = (report && report.complex && report.complex.about) || b.desc || '';
+      const stage = state.stage[i] ? Sim.STAGES[type][state.stage[i]].text : '';
+      subtitle = (report && report.complex && report.complex.about) || stage || b.desc || '';
       if (state.work[i]) hint = 'Wird gerade gebaut.';
       else if (b.use && !state.powered[i]) hint = 'Ohne Strom außer Betrieb.';
       else if (type === T.STATION && !state.active[i]) hint = 'Keine Verbindung: Gleise zu einem zweiten Bahnhof oder zum Kartenrand legen.';
       else if (type === T.SUBSTATION && !state.active[i]) {
         hint = `Fährt noch nicht: per Tunnel mit einer zweiten Station verbinden, mindestens ${Sim.SUBWAY_SPACING} Felder entfernt.`;
+      } else if (type === T.TECHPARK && !state.active[i]) {
+        hint = `Steht still: Höchstens ${b.near[1]} Felder entfernt muss eine Universität laufen.`;
       } else if (b.co2 !== undefined && !state.load[i]) hint = 'In Bereitschaft: Gerade reicht anderer, sauberer Strom.';
     }
     // Lage-Werte stehen bei Gebäuden mit Statistik unter einer eigenen Überschrift
@@ -329,6 +334,7 @@
       if (unit && unit.next) {
         element(box, 'p', `Noch ${unit.next.missing} × ${b.name} direkt daneben: ${unit.next.name}. ${unit.next.bonus}`, 'next');
       }
+      upgradeSection(box, i);
       definitions(box, report.rows);
       if (report.series) chart(box, report.series);
       element(box, 'h3', 'Standort');
@@ -350,6 +356,53 @@
     }
     box.hidden = false;
     box.scrollTop = scrolled;
+  }
+
+  /* ---------- Ausbauen ---------- */
+  // Teure Ausbauten brauchen einen zweiten Klick. Das Fenster wird jeden Monat neu gefüllt,
+  // darum wird die Rückfrage hier gemerkt und nicht im Knopf
+  const ASK_AGAIN = 20000;
+  let armed = null; // { key, until }
+
+  function upgradeSection(box, i) {
+    const offer = Sim.upgradeOf(state, i);
+    if (!offer) return;
+    const section = element(box, 'section', undefined, 'upgrade');
+    if (!offer.next) {
+      element(section, 'p', `★ Voll ausgebaut: ${offer.current.name}`, 'unit');
+      return;
+    }
+    element(section, 'h3', `Ausbau: ${offer.next.name}`);
+    element(section, 'p', offer.next.text, 'sub');
+    const change = ([before, after], suffix = '') => `${before.toLocaleString('de-DE')} → ${after.toLocaleString('de-DE')}${suffix}`;
+    definitions(section, [['Unterhalt im Monat', change(offer.upkeep, ' €')], ['Stromverbrauch', change(offer.use)]]);
+    if (offer.checks.length) {
+      const list = element(section, 'ul', undefined, 'checks');
+      for (const check of offer.checks) element(list, 'li', `${check.ok ? '✓' : '✗'} ${check.text}`, check.ok ? 'ok' : 'open');
+    }
+    // Die Nummer des Feldes samt Stufe: So gilt die Rückfrage nur für genau diesen Ausbau
+    const key = `${state.seed}:${Sim.placeOf(state, i)}:${offer.stage}`;
+    const asked = Boolean(armed && armed.key === key && performance.now() < armed.until);
+    const button = element(section, 'button', asked ? `Wirklich für ${euro(offer.cost)} ausbauen?` : `Ausbauen für ${euro(offer.cost)}`,
+      asked ? 'primary asked' : 'primary');
+    button.type = 'button';
+    button.disabled = !offer.ready || !offer.affordable;
+    if (offer.ready && !offer.affordable) element(section, 'p', 'Dafür reicht das Geld noch nicht.', 'hint');
+    button.addEventListener('click', () => {
+      const at = selected;
+      if (offer.cost >= ASK_AGAIN && !asked) {
+        armed = { key, until: performance.now() + 8000 };
+        if (at) showInfo(at[0], at[1]);
+        return;
+      }
+      armed = null;
+      const result = Sim.upgrade(state, i);
+      if (!result.ok) { notice(result.reason); return; }
+      toast(`🏗️ Ausbau läuft: ${result.name}`, 'good');
+      save();
+      playerChanged();
+      updateHud();
+    });
   }
 
   /* ---------- Werkzeuge ---------- */
@@ -1524,6 +1577,7 @@
     for (const event of events) {
       if (event.kind === 'diplomacy') continue;
       if (event.kind === 'level') celebrate(event);
+      else if (event.kind === 'fair') toast(event.text, 'good', () => renderer.centerOn(event.x, event.y));
       else if (event.kind === 'goal') toast(`🌿 ${event.text}`, 'good', showEco);
       else if (event.x === undefined) toast(event.text, event.kind);
       else {

@@ -186,7 +186,9 @@ test('Jedes Gebäude lässt sich bauen, speichern und wieder laden', () => {
     const b = Sim.BUILDINGS[type];
     if (b.onWater) for (let y = 18; y < 26; y++) for (let x = 18; x < 26; x++) s.terrain[at(x, y)] = 1;
     if (b.needsWater) for (let y = 18; y < 26; y++) s.terrain[at(20 - ((Sim.sizeOf(type) - 1) >> 1) - 1, y)] = 1;
-    if (b.needsRoad) put(s, 20, 21, T.ROAD);
+    // Die Straße liegt direkt unter dem Grundstück, so groß es auch ist
+    if (b.needsRoad) put(s, 20, 20 - ((Sim.sizeOf(type) - 1) >> 1) + Sim.sizeOf(type), T.ROAD);
+    if (b.near) put(s, 30, 20, b.near[0]);
     const result = put(s, 20, 20, type);
     assert.strictEqual(result.built, 1, `${b.name}: ${result.reason}`);
     assert.strictEqual(Sim.serialize(Sim.deserialize(Sim.serialize(s))), Sim.serialize(s), b.name);

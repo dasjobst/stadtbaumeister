@@ -24,7 +24,10 @@
     usage: { label: 'Auslastung', unit: '%' },
     tickets: { label: 'Einnahmen im Monat', unit: '€' },
     covered: { label: 'Einwohner in Reichweite', unit: '' },
-    served: { label: 'Menschen im Einzugsgebiet', unit: '' }
+    served: { label: 'Menschen im Einzugsgebiet', unit: '' },
+    guests: { label: 'Gäste im Monat', unit: '' },
+    overnight: { label: 'Übernachtungsgäste', unit: '' },
+    revenue: { label: 'Einnahmen im Monat', unit: '€' }
   };
   const format = (value, unit) => (unit === '%' ? `${num(value)} %` : unit === '€' ? euro(value) : num(value));
 
@@ -63,16 +66,44 @@
 
   // Anwohner, die den Lärm eines Gebäudes abbekommen
   function noisy(s, a) {
-    const b = BUILDINGS[s.type[a]];
+    const b = Sim.defOf(s, a);
     return b.noise ? Sim.peopleNear(s, a, b.noise[1]) : 0;
   }
 
+  // Messe, Kongresse, Hotels und Technik: Gäste, Betten, Einnahmen
+  function businessRows(s, a, add) {
+    const type = s.type[a], def = Sim.defOf(s, a), city = s.stats.business, active = s.active[a] === 1;
+    const beds = () => add('Hotelbetten in der Stadt',
+      `${num(city.beds)} von ${num(city.need)} gefragten`);
+    if (type === T.FAIRGROUND) {
+      add('Aktuelle Messe', active ? city.fair : '–');
+      add('Gäste im Monat', num(s.guests[a]));
+      add('Anreise', [city.rail && 'Fernbahn', city.air && 'Internationaler Flughafen'].filter(Boolean).join(' und ') ||
+        'nur über die Straße');
+      beds();
+    }
+    if (type === T.CONGRESS) {
+      add('Gäste im Monat', num(s.guests[a]));
+      add('Vertrauen der Rathäuser', city.trust ? `wächst ${percent(city.trust)} schneller` : '–');
+      beds();
+    }
+    if (type === T.HOTEL) {
+      add('Betten', num(def.beds));
+      add('Belegt', `${num(s.guests[a])} (${percent(s.guests[a] / def.beds)})`);
+    }
+    if (type === T.TECHPARK) add('Industrie stößt weniger aus', active ? percent(1 - def.cleanTech + 1e-9) : '–');
+    if (type === T.DATACENTER) {
+      add('Abwärme heizt', `${num(s.warmed[a])} von höchstens ${num(def.heat)} Menschen`);
+    }
+  }
+
   function objectStats(s, a) {
-    const type = s.type[a], b = BUILDINGS[type], active = s.active[a] === 1, st = s.stats;
+    const type = s.type[a], b = Sim.defOf(s, a), active = s.active[a] === 1, st = s.stats;
     const rows = [];
     const add = (label, value) => rows.push([label, value]);
     const entry = s.log.get(a);
     if (entry && entry.built >= 0) add('Gebaut', dateOf(entry.built));
+    if (Sim.STAGES[type]) add('Ausbaustufe', `${s.stage[a] + 1} von ${Sim.STAGES[type].length}`);
     const upkeep = Sim.upkeepOf(s, a);
     add('Unterhalt', `${upkeep.toLocaleString('de-DE', { maximumFractionDigits: 1 })} € im Monat`);
     const kind = Sim.metricKind(type);
@@ -126,6 +157,11 @@
       add('Einnahmen im Monat', euro(tickets));
       add('Überschuss', `${tickets >= upkeep ? '+' : ''}${euro(tickets - upkeep)}`);
     }
+    if (b.cat === 'business') {
+      businessRows(s, a, add);
+      add('Einnahmen im Monat', euro(s.earned[a]));
+      add('Überschuss', `${s.earned[a] >= upkeep ? '+' : ''}${euro(s.earned[a] - upkeep)}`);
+    }
     if (b.absorb) add('Bindet CO₂', `${b.absorb} t im Monat`);
     if (b.use) add('Stromverbrauch', b.use);
 
@@ -134,7 +170,7 @@
     // In einer Anlage hat jedes Haus seine Aufgabe
     if (complex && complex.tier) rows.unshift(['Rolle', s.groups.get(s.unit[a]).lead === a ? 'Haupthaus' : 'Flügel']);
     return {
-      title: complex && complex.name ? complex.name : b.name, rows, complex,
+      title: complex && complex.name ? complex.name : Sim.nameOf(s, a), rows, complex,
       series: metric && entry && entry.values.length
         ? { label: metric.label, unit: metric.unit, values: entry.values.slice(), text: format(entry.values[entry.values.length - 1], metric.unit) }
         : null
@@ -151,7 +187,10 @@
       const group = groups.get(type);
       const value = Sim.metricValue(s, a);
       const complex = complexOf(s, a);
-      group.items.push({ a, value, text: format(value, METRICS[kind].unit), unit: complex && complex.name });
+      group.items.push({
+        a, value, text: format(value, METRICS[kind].unit),
+        unit: (complex && complex.name) || (s.stage[a] ? Sim.nameOf(s, a) : undefined)
+      });
       group.upkeep += Sim.upkeepOf(s, a);
     }
     const order = Sim.CATEGORIES.map((c) => c.id);

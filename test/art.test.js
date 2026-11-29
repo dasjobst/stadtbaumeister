@@ -76,4 +76,55 @@ test('Gleise und Bahnübergänge lassen sich in jeder Form zeichnen', () => {
   });
 });
 
+for (const file of ['art-zones.js', 'art-civic.js', 'art-eco.js', 'art-units.js', 'art-business.js']) {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8'), { window });
+}
+
+// Wie `paint`, merkt sich aber jeden Zeichenschritt
+function trace(what) {
+  const steps = [];
+  const watched = () => {
+    const context = fakeContext();
+    return new Proxy(context, {
+      get(own, key) {
+        const found = own[key];
+        return typeof found === 'function' ? (...args) => { steps.push(`${String(key)} ${args.join(' ')}`); return found(...args); } : found;
+      }
+    });
+  };
+  window.Art.paint({ ground: watched(), solid: watched(), shadows: [], emitters: [] }, what);
+  return steps.join('\n');
+}
+
+test('Jedes Gebäude lässt sich in jeder Ausbaustufe zeichnen, mit und ohne Strom', () => {
+  const broken = [];
+  let drawn = 0;
+  for (const type of Object.keys(Sim.BUILDINGS).map(Number)) {
+    const building = Sim.BUILDINGS[type];
+    if (!building.cat || building.toolOnly || Sim.isZone(type) || Sim.isRoad(type) || Sim.isRail(type)) continue;
+    const stages = Sim.STAGES[type] ? Sim.STAGES[type].length : 1;
+    for (let stage = 0; stage < stages; stage++) {
+      for (const powered of [true, false]) {
+        try {
+          paint({ kind: 'civic', type, size: Sim.sizeOf(type), variant: 0, powered, look: null, stage });
+          drawn++;
+        } catch (error) {
+          broken.push(`${building.name} Stufe ${stage + 1}: ${error.message}`);
+        }
+      }
+    }
+  }
+  assert.strictEqual(broken.length, 0, `${broken.length} Zeichnungen brechen ab, zuerst ${broken[0]}`);
+  assert.ok(drawn > 100, `nur ${drawn} Zeichnungen geprüft`);
+});
+
+test('Jede Ausbaustufe sieht anders aus als die davor', () => {
+  for (const [type, stages] of Object.entries(Sim.STAGES)) {
+    const looks = stages.map((_, stage) => trace({
+      kind: 'civic', type: Number(type), size: Sim.sizeOf(Number(type)), variant: 0, powered: true, look: null, stage
+    }));
+    assert.strictEqual(new Set(looks).size, stages.length, Sim.BUILDINGS[type].name);
+  }
+});
+
 process.exitCode = failed ? 1 : 0;

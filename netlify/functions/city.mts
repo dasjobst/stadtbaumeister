@@ -27,7 +27,8 @@ const WRITE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
 const V1 = ["terrain", "type", "level", "burning", "variant"]
 const V2 = [...V1, "part", "style", "work"]
 const V3 = [...V2, "tube"]
-const TILE_ARRAYS: Record<number, string[]> = { 1: V1, 2: V2, 3: V3, 4: V3, 5: V3, 6: V3 }
+const V7 = [...V3, "stage"]
+const TILE_ARRAYS: Record<number, string[]> = { 1: V1, 2: V2, 3: V3, 4: V3, 5: V3, 6: V3, 7: V7 }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {

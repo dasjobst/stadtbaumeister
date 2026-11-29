@@ -16,9 +16,10 @@
     MARKET: 29, CINEMA: 30, THEATER: 31, MUSEUM: 32, STADIUM: 33, FUNPARK: 34, TVTOWER: 35,
     BIKE: 36, ECHARGE: 37, SUBSTATION: 38, TUBE: 39, OFFSHORE: 40, HYDRO: 41, GEOTHERMAL: 42,
     BIOGAS: 43, STORAGE: 44, SEWAGE: 45, RECYCLING: 46, WTE: 47, PLANT: 48, CAMPUS: 49,
-    HYDROGEN: 50, VFARM: 51
+    HYDROGEN: 50, VFARM: 51, FAIRGROUND: 52, CONGRESS: 53, HOTEL: 54, TECHPARK: 55, DATACENTER: 56, CONCERTHALL: 57
   };
-  const LAST_TYPE = T.VFARM;
+  const LAST_TYPE = T.CONCERTHALL;
+  const LAST_TYPE_V6 = T.VFARM;
   const LAST_TYPE_V2 = T.TVTOWER;
 
   // Daten zu Großanlagen, Nachbarstädten und Menschen (im Browser vorher geladen)
@@ -27,6 +28,8 @@
   const Personas = root.Personas || require('./personas.js');
   const { OFFERS, TRADE_RANK } = Region;
   const COMPLEXES = Region.complexTable(T);
+  const Upgrades = root.Upgrades || require('./upgrades.js');
+  const STAGES = Upgrades.table(T);
 
   // Was die Ausbaustufen einer Großanlage ändern: [einzeln, Stufe 1, Stufe 2]
   const BONUS = {
@@ -64,7 +67,8 @@
     { id: 'eco', name: 'Umwelt' },
     { id: 'service', name: 'Dienste' },
     { id: 'leisure', name: 'Freizeit' },
-    { id: 'fun', name: 'Unterhaltung' }
+    { id: 'fun', name: 'Unterhaltung' },
+    { id: 'business', name: 'Wirtschaft' }
   ];
 
   /*
@@ -83,6 +87,12 @@
    * tickets    Einnahmen je Einwohner und Monat, höchstens `cap`
    * demand     zusätzliche Nachfrage nach Arbeitsplätzen
    * trips      Verkehr, den das Gebäude anzieht
+   * near       wirkt nur, wenn dieses Gebäude in der Nähe steht: [Gebäude, Abstand]
+   * beds       Hotelbetten · guests: Messe- oder Kongressgäste im Monat · bedNeed: Betten, die sie brauchen
+   * trust      so viel schneller wächst das Vertrauen der Rathäuser
+   * revenue    Einnahmen eines Rechenzentrums · heat/heatRadius: Menschen, die seine Abwärme heizt
+   * cleanTech  Faktor für den Ausstoß der Industrie · royalty: [€ je Hightech-Arbeitsplatz, höchstens]
+   * attraction zieht Gäste aus anderen Städten an
    */
   const BUILDINGS = {
     [T.RES]: { name: 'Wohngebiet', cat: 'zone', cost: 20, upkeep: 0 },
@@ -210,8 +220,45 @@
       leisure: [0.24, 20], appeal: [0.18, 10], tickets: [0.012, 200], trips: 90, demand: { com: 40 },
       desc: 'Das Wahrzeichen deiner Metropole.' },
 
+    [T.CONCERTHALL]: { name: 'Konzerthaus', cat: 'fun', rank: 5, size: 2, cost: 11000, upkeep: 160, use: 12,
+      leisure: [0.28, 12], appeal: [0.28, 8], tickets: [0.01, 120], attraction: 22, trips: 80,
+      desc: 'Wertet das Viertel stark auf. Lässt sich zur Philharmonie und zum Opernhaus ausbauen.' },
+
+    [T.FAIRGROUND]: { name: 'Messegelände', cat: 'business', rank: 5, size: 4, cost: 24000, upkeep: 300, use: 40,
+      guests: 6000, bedNeed: 300, demand: { com: 30 }, noise: [0.1, 5], attraction: 12, trips: 400, needsRoad: true,
+      desc: 'Wechselnde Messen bringen Gäste. Stärker mit Fernbahn oder Flughafen und mit genug Hotelbetten.' },
+    [T.CONGRESS]: { name: 'Kongresszentrum', cat: 'business', rank: 5, size: 3, cost: 14000, upkeep: 180, use: 18,
+      guests: 1200, bedNeed: 150, trust: 0.25, demand: { com: 20 }, trips: 200, needsRoad: true,
+      desc: 'Die Rathäuser fassen schneller Vertrauen. Braucht für volle Wirkung genug Hotelbetten.' },
+    [T.HOTEL]: { name: 'Hotel', cat: 'business', rank: 4, size: 2, cost: 4000, upkeep: 70, use: 10, beds: 300, trips: 60,
+      needsRoad: true, desc: 'Betten für Messe, Kongresse und Besucher. Belegte Betten bringen Geld.' },
+    [T.TECHPARK]: { name: 'Technologiepark', cat: 'business', rank: 5, size: 3, cost: 12000, upkeep: 200, use: 20,
+      cleanTech: 0.9, royalty: [0.05, 250], demand: { ind: 40, com: 10 }, appeal: [0.08, 5], trips: 150,
+      near: [T.UNIVERSITY, 10],
+      desc: 'Sauberere Industrie und Lizenzeinnahmen. Höchstens 10 Felder von einer Universität entfernt.' },
+    [T.DATACENTER]: { name: 'Rechenzentrum', cat: 'business', rank: 4, size: 2, cost: 9000, upkeep: 90, use: 120,
+      revenue: 220, heat: 2500, heatRadius: 8, noise: [0.04, 3], trips: 20,
+      desc: 'Einnahmen bei hohem Strombedarf. Die Abwärme heizt Wohnungen im Umkreis: weniger CO₂.' },
+
     [T.RUBBLE]: { name: 'Trümmer', cost: 0, upkeep: 0 }
   };
+
+  // Werte je Ausbaustufe: Jede baut auf der vorigen auf
+  const DEFS = Object.fromEntries(Object.entries(STAGES).map(([type, list]) => {
+    const defs = [BUILDINGS[type]];
+    for (let k = 1; k < list.length; k++) defs.push({ ...defs[k - 1], ...list[k].stats });
+    return [type, defs];
+  }));
+  const MAX_STAGE = Math.max(...Object.values(STAGES).map((list) => list.length - 1));
+  // Welche Werte gelten für das Gebäude auf Feld i?
+  const defOf = (s, i) => (s.stage[i] ? DEFS[s.type[i]][s.stage[i]] : BUILDINGS[s.type[i]]);
+  // Ausgebaute Häuser und die Wirtschaftsbauten tragen den Namen ihrer Stufe
+  const nameOf = (s, i) => (STAGES[s.type[i]] && (s.stage[i] || BUILDINGS[s.type[i]].cat === 'business')
+    ? STAGES[s.type[i]][s.stage[i]].name : BUILDINGS[s.type[i]].name);
+
+  // Wirtschaftsbauten: Von gleichen zählt das größte ganz, jedes weitere weniger
+  const SHARED = [T.FAIRGROUND, T.CONGRESS, T.TECHPARK, T.DATACENTER];
+  const GUEST_VALUE = { fair: 0.07, congress: 0.09, bed: 0.45 };
 
   // Städtische Umweltprogramme. Die Reihenfolge steht in Spielständen: nur hinten anfügen
   const POLICIES = [
@@ -291,7 +338,7 @@
   const MAX_TAX = 20;
   // Posten der Monatsabrechnung; die Reihenfolge steht in Spielständen: nur hinten anfügen
   const BUDGET_KEYS = ['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs', 'trade', 'imports',
-    'subsidies'];
+    'subsidies', 'business'];
 
   const policyBit = (id) => 1 << POLICIES.findIndex((p) => p.id === id);
   const hasPolicy = (s, id) => (s.policies & policyBit(id)) !== 0;
@@ -437,6 +484,7 @@
       'tube',          // U-Bahn-Tunnel unter dem Feld
       'terrain', 'type', 'level', 'burning', 'variant',
       'part',          // Lage innerhalb eines großen Gebäudes
+      'stage',         // Ausbaustufe eines einzelnen Gebäudes (0 = wie gebaut)
       'style',         // Bauart eines Zonengebäudes: Wohlstand * 8 + Entwurf * 2 + Farbe
       'work',          // Monate, die noch gebaut wird
       // abgeleitete Werte
@@ -449,6 +497,9 @@
       'riders',        // Fahrgäste je U-Bahn-Station
       'railRiders',    // Fahrgäste je Bahnhof
       'flow',          // Passagiere je Flughafen bzw. Container je Hafen
+      'guests',        // Gäste je Messe, Kongresszentrum oder Hotel
+      'earned',        // Einnahmen je Wirtschaftsbau
+      'warmed',        // Menschen, die ein Rechenzentrum mitheizt
       'charging', 'pollution', 'crime', 'value', 'leisure', 'traffic', 'congestion', 'transit'
     ]) out[key] = new Float32Array(count);
     return out;
@@ -587,6 +638,9 @@
     if (building.needsRoad && !borders(s, x0, y0, n, (j) => isRoad(s.type[j]))) {
       return no('Muss direkt an einer Straße stehen', tiles);
     }
+    if (building.near && !standsNear(s, x0, y0, n, building.near[0], building.near[1])) {
+      return no(`Höchstens ${building.near[1]} Felder von einer ${BUILDINGS[building.near[0]].name} entfernt`, tiles);
+    }
     // Die Station bringt ihren Tunnelabschnitt mit
     if (tool === T.SUBSTATION && !s.tube[y * s.size + x]) cost += BUILDINGS[T.TUBE].cost;
     return { ok: true, cost, tiles, becomes, anchor: y0 * s.size + x0 };
@@ -599,6 +653,18 @@
     s.part[i] = 0;
     s.style[i] = 0;
     s.work[i] = 0;
+    s.stage[i] = 0;
+  }
+
+  // Steht ein Gebäude der Art `type` höchstens `radius` Felder neben dem Quadrat?
+  function standsNear(s, x0, y0, n, type, radius, ok = () => true) {
+    const cx = x0 + (n - 1) / 2, cy = y0 + (n - 1) / 2, size = sizeOf(type);
+    for (let a = 0; a < s.type.length; a++) {
+      if (s.type[a] !== type || s.part[a] || !ok(a)) continue;
+      const gap = Math.hypot((a % s.size) + (size - 1) / 2 - cx, ((a / s.size) | 0) + (size - 1) / 2 - cy);
+      if (gap <= radius + (n + size) / 2) return true;
+    }
+    return false;
   }
 
   // `cursors` sind die Felder unter der Maus; große Gebäude nutzen nur das erste
@@ -776,11 +842,11 @@
     return k < 0 ? 1 : s.services[k] / 100;
   };
   const upkeepOf = (s, i) => {
-    const b = BUILDINGS[s.type[i]];
+    const b = defOf(s, i);
     return b.upkeep * (s.tier[i] && HUBS.includes(s.type[i]) ? HUB_SAVING : 1) * (b.cover ? serviceShare(s, b.cover) : 1);
   };
   const ticketsOf = (s, i) => {
-    const b = BUILDINGS[s.type[i]];
+    const b = defOf(s, i);
     return b.tickets && s.active[i] ? Math.min(b.tickets[1], s.stats.pop * b.tickets[0]) * bonus(s, i, 'tickets', 1) : 0;
   };
 
@@ -933,7 +999,7 @@
   function powerUse(s, i) {
     const type = s.type[i];
     if (isZone(type)) return (1 + s.level[i]) * zoneFactor(s) * (hasPolicy(s, 'solar') ? 1 - ROOF_SHARE : 1);
-    return s.part[i] ? 0 : (BUILDINGS[type] && BUILDINGS[type].use) || 0;
+    return s.part[i] ? 0 : (BUILDINGS[type] && defOf(s, i).use) || 0;
   }
 
   const powerOutput = (s, i) => ((!s.part[i] && !s.burning[i] && BUILDINGS[s.type[i]] && BUILDINGS[s.type[i]].power) || 0) *
@@ -1171,6 +1237,25 @@
     return total;
   }
 
+  const nearUniversity = (s, a) => standsNear(s, a % s.size, (a / s.size) | 0, sizeOf(s.type[a]),
+    BUILDINGS[s.type[a]].near[0], BUILDINGS[s.type[a]].near[1], (u) => s.powered[u] === 1 && !s.burning[u]);
+
+  // Anteil je Wirtschaftsbau: das mit der höchsten Stufe zählt ganz, das nächste halb, dann ein Drittel …
+  function sharedWeights(s) {
+    const found = new Map();
+    for (let a = 0; a < s.type.length; a++) {
+      // Wer ohne Strom dasteht, nimmt keinem laufenden Bau den vollen Anteil
+      if (!SHARED.includes(s.type[a]) || s.part[a] || !s.powered[a] || s.burning[a]) continue;
+      if (!found.has(s.type[a])) found.set(s.type[a], []);
+      found.get(s.type[a]).push(a);
+    }
+    const out = new Map();
+    for (const list of found.values()) {
+      list.sort((a, b) => s.stage[b] - s.stage[a] || a - b).forEach((a, k) => out.set(a, 1 / (k + 1)));
+    }
+    return out;
+  }
+
   function computeMaps(s) {
     const n = s.size, len = n * n;
     const appeal = new Float32Array(len);
@@ -1182,7 +1267,9 @@
     for (const mode of ['bus', 'rail', 'bike', 'subway']) modes[mode] = new Float32Array(len);
     const avenue = new Uint8Array(len);
     for (const key of ['access', 'police', 'fire', 'school', 'hospital', 'active']) s[key].fill(0);
-    for (const key of ['pollution', 'leisure', 'traffic', 'congestion', 'transit', 'charging']) s[key].fill(0);
+    for (const key of ['pollution', 'leisure', 'traffic', 'congestion', 'transit', 'charging', 'warmed']) s[key].fill(0);
+    const heated = new Uint8Array(len);
+    let warmed = 0;
 
     const linked = connectedStations(s);
     const subway = subwayNetworks(s);
@@ -1241,7 +1328,14 @@
       if (type === T.CAMPUS) campus = true;
       else if (s.stats.renewable >= 0.8) hydrogen = true;
     }
-    const industryAir = (hasPolicy(s, 'rules') ? 0.55 : 1) * (campus ? 0.75 : 1) * (hydrogen ? 0.6 : 1);
+    // Von den Technologieparks in Betrieb zählt der beste
+    let cleanTech = 1;
+    for (let i = 0; i < len; i++) {
+      if (s.type[i] !== T.TECHPARK || s.part[i] || s.burning[i] || !s.powered[i] || !nearUniversity(s, i)) continue;
+      cleanTech = Math.min(cleanTech, defOf(s, i).cleanTech);
+    }
+    const industryAir = (hasPolicy(s, 'rules') ? 0.55 : 1) * (campus ? 0.75 : 1) * (hydrogen ? 0.6 : 1) * cleanTech;
+    const weights = sharedWeights(s);
     s.stats.industryFactor = industryAir;
     const greenRoofs = hasPolicy(s, 'green');
 
@@ -1285,7 +1379,7 @@
         continue;
       }
 
-      const b = BUILDINGS[type];
+      const b = BUILDINGS[type] && defOf(s, i);
       if (!b || s.part[i]) continue;
       const half = (sizeOf(type) - 1) / 2;
       const cx = x + half, cy = y + half;
@@ -1302,7 +1396,7 @@
 
       // Alles mit Stromverbrauch wirkt nur, wenn es versorgt ist
       const running = !s.burning[i] && (!b.use || s.powered[i] === 1) && (type !== T.STATION || linked.has(i)) &&
-        (type !== T.SUBSTATION || subway.has(i));
+        (type !== T.SUBSTATION || subway.has(i)) && (type !== T.TECHPARK || nearUniversity(s, i));
       if (!running) continue;
       for (const j of footprint(s, i)) s.active[j] = 1;
 
@@ -1339,11 +1433,24 @@
         const reach = (b.radius + half + bonus(s, i, 'radius', 0)) * (0.5 + serviceShare(s, b.cover) * 0.5);
         forRadius(s, cx, cy, reach, (j) => { cover[j] = 1; });
       }
+      if (b.heat) {
+        // Abwärme: die Wohnungen im Umkreis, bis die Leistung vergeben ist
+        let left = b.heat;
+        forRadius(s, cx, cy, b.heatRadius + half, (j) => {
+          const people = s.type[j] === T.RES ? RES_POP[s.level[j]] : 0;
+          if (!people || heated[j] || people > left) return;
+          heated[j] = 1;
+          left -= people;
+        });
+        s.warmed[i] = b.heat - left;
+        warmed += b.heat - left;
+      }
       if (b.trips) forRadius(s, cx, cy, 5 + half, (j) => { trips[j] += b.trips / 2; });
       if (b.demand) {
         if (type !== T.STATION || ++stations <= 3) {
-          demand.com += (b.demand.com || 0) * bonus(s, i, 'demand', 1);
-          demand.ind += (b.demand.ind || 0) * bonus(s, i, 'demand', 1);
+          const times = bonus(s, i, 'demand', 1), share = weights.get(i) || 1;
+          demand.com += (b.demand.com || 0) * times * share;
+          demand.ind += (b.demand.ind || 0) * times * share;
         }
       }
       demand.com += bonus(s, i, 'campusCom', 0);
@@ -1402,6 +1509,8 @@
         0, 1);
     }
 
+    s.stats.heatedShare = residents ? warmed / residents : 0;
+    s.stats.heated = warmed;
     s.stats.baseCom = demand.com;
     s.stats.baseInd = demand.ind;
     s.stats.university = university;
@@ -1449,6 +1558,7 @@
     computeEco(s);
     computeTrade(s);
     countPassengers(s);
+    computeBusiness(s);
     st.moods = moodFactors(s);
     st.happiness = Math.round(clamp(st.moods.reduce((sum, m) => sum + m.points, MOOD_BASE), 0, 100));
     updateDemand(s);
@@ -1482,11 +1592,15 @@
   function attractionOf(s) {
     const seen = {};
     let points = 0;
-    for (let i = 0; i < s.type.length; i++) {
-      const type = s.type[i];
-      if (!ATTRACTION[type] || s.part[i] || !s.active[i]) continue;
-      seen[type] = (seen[type] || 0) + 1;
-      points += ATTRACTION[type] / seen[type];
+    for (let stage = MAX_STAGE; stage >= 0; stage--) {
+      for (let i = 0; i < s.type.length; i++) {
+        const type = s.type[i];
+        if (s.stage[i] !== stage || s.part[i] || !s.active[i] || !BUILDINGS[type]) continue;
+        const draw = defOf(s, i).attraction || ATTRACTION[type];
+        if (!draw) continue;
+        seen[type] = (seen[type] || 0) + 1;
+        points += draw / seen[type];
+      }
     }
     return points * (0.5 + s.stats.eco.score / 100);
   }
@@ -1565,6 +1679,71 @@
     }
   }
 
+  /* ---------- Messe, Kongresse, Hotels, Technik ---------- */
+  const longRail = (s) => [...s.groups].some(([u, group]) => group.type === T.STATION && groupRuns(s, group) &&
+    Boolean(s.links.rail.get(u)?.sides.size));
+  const intlAirport = (s) => [...s.groups.values()].some((g) => g.type === T.AIRPORT && g.tier > 0 && groupRuns(s, g));
+
+  // Welche Messe läuft gerade? Wechselt jedes Vierteljahr, ohne den Spielzufall zu berühren
+  function fairOf(s) {
+    const [name, draw] = Upgrades.FAIRS[Region.mix(s.seed, 500 + Math.floor(s.month / 3)) % Upgrades.FAIRS.length];
+    return { name, draw };
+  }
+
+  function computeBusiness(s) {
+    s.guests.fill(0);
+    s.earned.fill(0);
+    const open = new Map([T.FAIRGROUND, T.CONGRESS, T.HOTEL, T.TECHPARK, T.DATACENTER].map((t) => [t, []]));
+    for (let a = 0; a < s.type.length; a++) {
+      if (open.has(s.type[a]) && !s.part[a] && s.active[a]) open.get(s.type[a]).push(a);
+    }
+    for (const list of open.values()) list.sort((a, b) => s.stage[b] - s.stage[a] || a - b);
+    const fairs = open.get(T.FAIRGROUND), halls = open.get(T.CONGRESS), hotels = open.get(T.HOTEL);
+    const busy = fairs.length + halls.length > 0;
+    const rail = busy && longRail(s), air = busy && intlAirport(s);
+
+    const beds = hotels.reduce((sum, a) => sum + defOf(s, a).beds, 0);
+    const wanted = (list) => list.reduce((sum, a, k) => sum + defOf(s, a).bedNeed / (k + 1), 0);
+    const events = wanted(fairs) + wanted(halls);
+    // Auch Sehenswürdigkeiten füllen Betten
+    const need = Math.round(events + s.stats.attraction * 2);
+    const bedShare = events ? Math.min(1, beds / need) : 1;
+    // Ohne Betten bleiben nur 40 %: Wer nicht übernachten kann, kommt seltener
+    const support = 0.4 + 0.6 * bedShare;
+    const reach = 1 + (rail ? 0.2 : 0) + (air ? 0.35 : 0);
+    const fair = fairOf(s);
+    let trust = 0;
+
+    fairs.forEach((a, k) => {
+      s.guests[a] = Math.round((defOf(s, a).guests * reach * support * fair.draw) / (k + 1));
+      s.earned[a] = s.guests[a] * GUEST_VALUE.fair;
+    });
+    halls.forEach((a, k) => {
+      s.guests[a] = Math.round((defOf(s, a).guests * (rail || air ? 1.15 : 1) * support) / (k + 1));
+      s.earned[a] = s.guests[a] * GUEST_VALUE.congress;
+      trust = Math.max(trust, defOf(s, a).trust * (0.5 + 0.5 * support));
+    });
+    const filled = beds ? Math.min(1, need / beds) : 0;
+    for (const a of hotels) {
+      s.guests[a] = Math.round(defOf(s, a).beds * filled);
+      s.earned[a] = s.guests[a] * GUEST_VALUE.bed;
+    }
+    const parks = open.get(T.TECHPARK);
+    let hightech = 0;
+    if (parks.length) {
+      for (let i = 0; i < s.type.length; i++) if (s.type[i] === T.IND && s.level[i] === MAX_LEVEL) hightech += IND_JOBS[MAX_LEVEL];
+    }
+    parks.forEach((a, k) => {
+      const [rate, cap] = defOf(s, a).royalty;
+      s.earned[a] = Math.min(cap, hightech * rate) / (k + 1);
+    });
+    open.get(T.DATACENTER).forEach((a, k) => { s.earned[a] = defOf(s, a).revenue / (1 + 0.5 * k); });
+
+    let total = 0;
+    for (const list of open.values()) for (const a of list) total += s.earned[a];
+    s.stats.business = { total, beds, need, bedShare, events: Math.round(events), rail, air, reach, fair: fair.name, trust };
+  }
+
   // Nachfrage je Zonentyp von -1 (Überangebot) bis +1 (dringend gebraucht)
   function updateDemand(s) {
     const st = s.stats;
@@ -1605,7 +1784,8 @@
     const sources = {
       power: st.powerDirt * 0.5,
       // Wärmepumpen und E-Autos sind umso klimafreundlicher, je sauberer der Strom ist
-      heating: (st.pop * 0.04 + (st.comJobs + st.indJobs) * 0.02) * (hasPolicy(s, 'heat') ? 0.55 - 0.4 * st.renewable : 1),
+      heating: (st.pop * 0.04 + (st.comJobs + st.indJobs) * 0.02) * (hasPolicy(s, 'heat') ? 0.55 - 0.4 * st.renewable : 1) *
+        (1 - 0.6 * (st.heatedShare || 0)),
       traffic: st.carTrips * 0.03 * (hasPolicy(s, 'emobil') ? 0.6 - 0.4 * st.renewable : 1),
       industry: industry * st.industryFactor + special
     };
@@ -1788,16 +1968,18 @@
     const admin = Math.max(0, st.pop - 1000) * 0.2;
     const fares = (st.riders || 0) * 0.1 * (hasPolicy(s, 'fares') ? 0.2 : 1);
     const fees = (st.sewageServed || 0) * 0.015 + (st.recycleServed || 0) * 0.012;
+    const business = (st.business && st.business.total) || 0;
     // Der Klimafonds belohnt saubere Städte
     const fund = st.pop >= 500 ? st.pop * Math.max(0, st.eco.score - 60) * 0.0025 : 0;
     const programs = POLICIES.reduce((sum, p) => sum + (hasPolicy(s, p.id) ? policyCost(s, p) : 0), 0);
     const subsidies = SUBSIDIES.reduce((sum, x) => sum + subsidyCost(s, x, subsidyOf(s, x.id)), 0);
     return {
-      income: Math.round(taxes + tickets + fares + fees + fund + trade),
+      income: Math.round(taxes + tickets + fares + fees + fund + trade + business),
       upkeep: Math.round(upkeep + admin + programs + imports + subsidies),
       tickets: Math.round(tickets), admin: Math.round(admin), fees: Math.round(fees),
       fares: Math.round(fares), fund: Math.round(fund), programs: Math.round(programs),
-      trade: Math.round(trade), imports: Math.round(imports), subsidies: Math.round(subsidies)
+      trade: Math.round(trade), imports: Math.round(imports), subsidies: Math.round(subsidies),
+      business: Math.round(business)
     };
   }
 
@@ -1887,6 +2069,15 @@
       });
     }
     checkGoals(s, events);
+    if (s.month % 12 === 2) {
+      const hall = s.type.findIndex((t, a) => t === T.FAIRGROUND && !s.part[a] && s.active[a]);
+      if (hall >= 0) {
+        events.push({
+          kind: 'fair', x: hall % s.size, y: (hall / s.size) | 0,
+          text: `🎪 Messezeit: „${s.stats.business.fair}“ öffnet die Tore.`
+        });
+      }
+    }
     for (const news of Relations.month(s, neighbourView(s))) {
       events.push({ kind: 'diplomacy', partner: news.partner, type: news.type, up: news.up, text: news.text });
     }
@@ -1908,6 +2099,7 @@
     eco: s.stats.eco.score,
     coal: s.stats.coalUsed >= 0.5,
     dirty: s.stats.avgPollution > 0.1,
+    congress: (s.stats.business && s.stats.business.trust) || 0,
     pop: s.stats.pop
   });
 
@@ -1922,12 +2114,101 @@
   const visit = (s, id) => andRecompute(s, Relations.visit(s, id, linkStrength(s, id, false) > 0));
   const answerRequest = (s, id, accept) => andRecompute(s, Relations.answerRequest(s, id, accept));
 
+  /* ---------- Gebäude ausbauen ---------- */
+  const percentOf = (v) => `${Math.floor(v * 100 + 1e-6)} %`;
+
+  // Eine Bedingung für den Ausbau des Gebäudes mit Ecke `a`: erfüllt oder nicht, und in Worten
+  function checkNeed(s, a, need) {
+    const st = s.stats, tiles = footprint(s, a);
+    const item = (ok, text) => ({ ok: Boolean(ok), text });
+    const count = (v) => v.toLocaleString('de-DE');
+    if (need.beds) {
+      const beds = (st.business && st.business.beds) || 0;
+      return item(beds >= need.beds, `Mindestens ${count(need.beds)} Hotelbetten (jetzt ${count(beds)})`);
+    }
+    if (need.longDistance) {
+      return item(longRail(s) || intlAirport(s), 'Fernanschluss: Bahnhof mit Gleis zum Kartenrand oder Internationaler Flughafen');
+    }
+    if (need.intlAirport) return item(intlAirport(s), 'Ein Internationaler Flughafen in Betrieb');
+    if (need.building) return item(s.type.some((t, j) => t === need.building && s.active[j]), need.label);
+    if (need.campus) {
+      return item([...s.groups.values()].some((g) => g.type === T.UNIVERSITY && g.tier > 0 && groupRuns(s, g)),
+        'Ein Universitätscampus (zwei Universitäten nebeneinander)');
+    }
+    if (need.neighbors) {
+      const linked = s.partners.filter((p) => linkStrength(s, p.id) > 0).length;
+      return item(linked >= need.neighbors, `Anschluss an ${need.neighbors} Nachbarstädte (jetzt ${linked})`);
+    }
+    if (need.eco) return item(st.eco.score >= need.eco, `Öko-Index mindestens ${need.eco} (jetzt ${st.eco.score})`);
+    if (need.renewable) {
+      return item(st.renewable >= need.renewable - 1e-6,
+        `Mindestens ${percentOf(need.renewable)} Ökostrom (jetzt ${percentOf(st.renewable)})`);
+    }
+    if (need.value) {
+      const value = tiles.reduce((sum, i) => sum + s.value[i], 0) / tiles.length;
+      return item(value >= need.value - 1e-6,
+        `Gute Lage: Bodenwert mindestens ${percentOf(need.value)} (hier ${percentOf(value)})`);
+    }
+    if (need.transit) {
+      const transit = Math.max(...tiles.map((i) => s.transit[i]));
+      return item(transit >= need.transit - 1e-6,
+        `Nahverkehr am Standort mindestens ${percentOf(need.transit)} (hier ${percentOf(transit)})`);
+    }
+    if (need.near) {
+      const n = sizeOf(s.type[a]);
+      return item(need.near.some((name) => standsNear(s, a % s.size, (a / s.size) | 0, n, T[name], need.radius,
+        (j) => s.active[j])), `${need.label} (höchstens ${need.radius} Felder)`);
+    }
+    return item(false, 'Unbekannte Bedingung');
+  }
+
+  // Was ist der nächste Ausbau des Gebäudes auf Feld i? null = dieses Gebäude lässt sich nicht ausbauen
+  function upgradeOf(s, i) {
+    const stages = STAGES[s.type[i]];
+    if (!stages) return null;
+    const a = anchorOf(s, i), stage = s.stage[a], next = stages[stage + 1];
+    const out = { stage, count: stages.length, current: stages[stage], next: next || null };
+    if (!next) return out;
+    const checks = [];
+    if (!s.active[a] || s.work[a]) checks.push({ ok: false, text: 'Das Gebäude ist fertig und in Betrieb' });
+    if (next.rank && !s.sandbox) {
+      checks.push({ ok: rank(s) >= next.rank, text: `Stadtstufe „${RANK_NAMES[next.rank - 1]}“` });
+    }
+    checks.push(...next.needs.map((need) => checkNeed(s, a, need)));
+    const before = DEFS[s.type[a]][stage], after = DEFS[s.type[a]][stage + 1];
+    return Object.assign(out, {
+      cost: next.cost, checks, ready: checks.every((c) => c.ok), affordable: s.money >= next.cost,
+      upkeep: [before.upkeep, after.upkeep], use: [before.use || 0, after.use || 0]
+    });
+  }
+
+  function upgrade(s, i) {
+    const offer = upgradeOf(s, i);
+    const refuse = (reason) => ({ ok: false, reason });
+    if (!offer || !offer.next) return refuse('Hier gibt es nichts auszubauen');
+    const open = offer.checks.find((c) => !c.ok);
+    if (open) return refuse(`Es fehlt: ${open.text}`);
+    if (!offer.affordable) return refuse('Dafür reicht das Geld nicht');
+    const a = anchorOf(s, i);
+    s.money -= offer.cost;
+    for (const j of footprint(s, a)) {
+      s.stage[j] = offer.stage + 1;
+      // Große Gebäude werden sichtbar umgebaut
+      if (sizeOf(s.type[a]) > 1) s.work[j] = BUILD_MONTHS;
+    }
+    recompute(s);
+    return { ok: true, name: offer.next.name };
+  }
+
   /* ---------- Verlauf je Gebäude ---------- */
   // Welche Kennzahl wird bei einem Gebäude Monat für Monat festgehalten?
   function metricKind(type) {
     const b = BUILDINGS[type];
     if (!b) return null;
     if (b.power || b.storage) return 'load';
+    if (type === T.FAIRGROUND || type === T.CONGRESS) return 'guests';
+    if (type === T.HOTEL) return 'overnight';
+    if (type === T.TECHPARK || type === T.DATACENTER) return 'revenue';
     if (type === T.STATION || type === T.SUBSTATION) return 'riders';
     if (type === T.AIRPORT) return 'passengers';
     if (type === T.HARBOR) return 'cargo';
@@ -1952,8 +2233,11 @@
   }
 
   function metricValue(s, a) {
-    const type = s.type[a], b = BUILDINGS[type];
+    const type = s.type[a], b = BUILDINGS[type] && defOf(s, a);
     switch (metricKind(type)) {
+      case 'guests':
+      case 'overnight': return Math.round(s.guests[a]);
+      case 'revenue': return Math.round(s.earned[a]);
       case 'load': return Math.round(s.load[a] * 100);
       case 'riders': return Math.round(type === T.STATION ? s.railRiders[a] : s.riders[a]);
       case 'passengers':
@@ -2094,7 +2378,7 @@
     const move = (i) => (((i / old) | 0) + m) * n + (i % old) + m;
 
     const grown = tileArrays(n * n);
-    for (const key of ARRAYS) {
+    for (const key of ARRAYS_V7) {
       for (let i = 0; i < old * old; i++) grown[key][move(i)] = s[key][i];
     }
     Object.assign(s, grown);
@@ -2256,6 +2540,14 @@
     if (more && more.unlocked && st.pop > 2000 && freeShare(s) < 0.2) {
       return 'Das Bauland wird knapp: Unter „Land kaufen“ erweiterst du die Karte.';
     }
+    if (st.business && st.business.bedShare < 0.7) {
+      return 'Für Messe und Kongresse fehlen Hotelbetten: Baue ein Hotel oder baue eines aus.';
+    }
+    for (let i = 0; i < s.type.length; i++) {
+      if (s.type[i] === T.TECHPARK && !s.part[i] && !s.active[i] && s.powered[i]) {
+        return 'Ein Technologiepark steht still: In seiner Nähe läuft keine Universität.';
+      }
+    }
     if (st.pop > 600 && !s.trade && mayTrade(s)) {
       return 'Handel lohnt sich: Führe eine Straße oder ein Gleis bis zum Kartenrand und öffne „Handel“.';
     }
@@ -2269,6 +2561,9 @@
   const ARRAYS_V1 = ['terrain', 'type', 'level', 'burning', 'variant'];
   const ARRAYS_V2 = [...ARRAYS_V1, 'part', 'style', 'work'];
   const ARRAYS = [...ARRAYS_V2, 'tube'];
+  const ARRAYS_V7 = [...ARRAYS, 'stage'];
+  // Format 7 nur, wenn die Stadt etwas davon nutzt: Sonst kann auch eine ältere, offene Seite den Stand lesen
+  const versionOf = (s) => (s.stage.some((v) => v) || s.type.some((t) => t > LAST_TYPE_V6) ? 7 : 6);
 
   // Gleiche Werte hintereinander werden zusammengefasst ("0*500"), damit der Stand klein bleibt
   function pack(values) {
@@ -2297,8 +2592,9 @@
   }
 
   function serialize(s) {
+    const version = versionOf(s);
     const out = {
-      version: 6, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
+      version, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
       month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget,
       policies: s.policies, goals: s.goals, grace: s.grace, trade: s.trade,
       log: [...s.log].sort((a, b) => a[0] - b[0]).map(([a, entry]) => [a, entry.built, ...entry.values]),
@@ -2306,7 +2602,7 @@
       ties: Relations.pack(s.ties),
       people: Personas.pack(s.people)
     };
-    for (const key of ARRAYS) out[key] = pack(s[key]);
+    for (const key of version >= 7 ? ARRAYS_V7 : ARRAYS) out[key] = pack(s[key]);
     return JSON.stringify(out);
   }
 
@@ -2320,6 +2616,7 @@
       const a = anchorOf(s, i);
       if (s.type[a] !== s.type[i] || s.part[a] !== 0) broken();
       if (toolOnly(s.type[i]) || (s.type[i] === T.SUBSTATION && !s.tube[i])) broken();
+      if (s.stage[i] !== s.stage[a] || s.stage[i] > (STAGES[s.type[i]] ? STAGES[s.type[i]].length - 1 : 0)) broken();
       if (n > 1 && !s.part[i]) {
         if (i % s.size + n > s.size || ((i / s.size) | 0) + n > s.size) broken();
         footprint(s, i).forEach((j, k) => {
@@ -2354,20 +2651,21 @@
   }
 
   // Welche Kartengrößen eine Format-Version haben darf
-  const sizesOf = (version) => (version === 6 ? SIZES : version === 5 ? SIZES.slice(1) : [SIZE]);
+  const sizesOf = (version) => (version >= 6 ? SIZES : version === 5 ? SIZES.slice(1) : [SIZE]);
 
   function deserialize(json) {
     const d = JSON.parse(json);
-    if (!d || ![1, 2, 3, 4, 5, 6].includes(d.version) || !sizesOf(d.version).includes(d.size)) {
+    if (!d || ![1, 2, 3, 4, 5, 6, 7].includes(d.version) || !sizesOf(d.version).includes(d.size)) {
       throw new Error('Unbekannter Spielstand');
     }
     const s = create(d.seed, d.size);
     const old = d.version === 1;
-    const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : ARRAYS;
+    const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : d.version < 7 ? ARRAYS : ARRAYS_V7;
     // Spielstände kommen auch aus dem Netz: unbekannte Werte würden das Spiel abstürzen lassen
     const limits = {
-      terrain: 2, type: old ? T.RUBBLE : d.version === 2 ? LAST_TYPE_V2 : LAST_TYPE, level: old ? 3 : MAX_LEVEL,
-      burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS, tube: 1
+      terrain: 2, type: old ? T.RUBBLE : d.version === 2 ? LAST_TYPE_V2 : d.version < 7 ? LAST_TYPE_V6 : LAST_TYPE,
+      level: old ? 3 : MAX_LEVEL, burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS, tube: 1,
+      stage: MAX_STAGE
     };
     for (const key of arrays) unpack(d[key], s[key], limits[key]);
     checkFootprints(s);
@@ -2423,7 +2721,8 @@
     SUBSIDIES, SUBSIDY_LEVELS, SERVICES, SERVICE_STEPS, MAX_TAX, setTax, setSubsidy, setService, subsidyCost,
     Relations, startProject, visit, answerRequest, railTo,
     LAND_STEP, MAX_SIZE, landOffer, buyLand, originOf, placeOf,
-    upkeepOf, ticketsOf, bonus, unitLook, metricKind, metricValue, peopleNear, transfersNear, sitePreview
+    upkeepOf, ticketsOf, bonus, unitLook, metricKind, metricValue, peopleNear, transfersNear, sitePreview,
+    STAGES, Upgrades, defOf, nameOf, upgradeOf, upgrade
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Sim;

@@ -167,10 +167,10 @@
       if (entry.built <= person.last || s.type[a] !== entry.type || far(s, a, person.home) > NEWS_RADIUS) continue;
       const building = Sim.BUILDINGS[entry.type];
       const group = s.groups.get(s.unit[a]);
-      const name = (group && group.tier && group.name) || building.name;
+      const name = (group && group.tier && group.name) || Sim.nameOf(s, a);
       const subject = building.cover === 'school' ? 'education' : building.cover === 'hospital' ? 'health'
         : building.cover ? 'safety' : building.leisure || building.tickets ? 'leisure'
-          : building.transit || entry.type === T.AIRPORT ? 'traffic' : 'nature';
+          : building.cat === 'business' ? 'work' : building.transit || entry.type === T.AIRPORT ? 'traffic' : 'nature';
       add(subject, 'near', `Neu bei mir in der Nähe: ${name}. ${building.noise && !building.leisure
         ? 'Ich bin gespannt, wie sich das auf die Luft auswirkt.' : 'Das verändert unser Viertel.'}`);
     }
