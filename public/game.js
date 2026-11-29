@@ -3,6 +3,7 @@
   'use strict';
   const { T } = Sim;
   const SAVE_KEY = 'stadtbaumeister.v1';
+  const BACKUP_KEY = `${SAVE_KEY}.unlesbar`;
   const MONTH_MS = [0, 2000, 800, 280];
   const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
@@ -105,18 +106,28 @@
     removeItem(key) { try { localStorage.removeItem(key); } catch (e) { /* gesperrt */ } }
   };
 
+  // Ließ sich der gespeicherte Stand nicht laden, wird nichts überschrieben, weder hier noch online.
+  // Das gilt, bis ein Stand von online geladen oder bewusst eine neue Stadt begonnen wird
+  let unreadable = false;
+
   function save() {
     const text = Sim.serialize(state);
-    storage.setItem(SAVE_KEY, text);
+    if (!unreadable) storage.setItem(SAVE_KEY, text);
     return text;
   }
 
   function load() {
+    let json = null;
     try {
-      const json = localStorage.getItem(SAVE_KEY);
+      json = localStorage.getItem(SAVE_KEY);
       return json ? Sim.deserialize(json) : null;
     } catch (e) {
       console.warn('Spielstand konnte nicht geladen werden:', e);
+      if (json) {
+        unreadable = true;
+        // Zur Sicherheit zusätzlich eine Kopie, die auch eine neue Stadt nicht anrührt
+        storage.setItem(BACKUP_KEY, json);
+      }
       return null;
     }
   }
@@ -1273,7 +1284,9 @@
     $('dialog').hidden = false;
     $('continueButton').hidden = !canContinue;
     $('newButton').classList.toggle('primary', !canContinue);
-    $('newButton').dataset.armed = canContinue ? '' : 'yes';
+    // Auch ein nicht ladbarer Stand wird erst nach Rückfrage ersetzt
+    $('newButton').dataset.armed = canContinue || unreadable ? '' : 'yes';
+    $('loadWarning').hidden = !unreadable;
     $('newWarning').hidden = true;
     $('cloudError').hidden = true;
     $('disasters').checked = state.disasters;
@@ -1290,7 +1303,9 @@
       $('newButton').dataset.armed = 'yes';
       $('newWarning').textContent = sync && sync.code
         ? 'Deine jetzige Stadt bleibt online. Kopiere vorher ihren Link, sonst findest du sie nicht wieder. Zum Bestätigen noch einmal klicken.'
-        : 'Die jetzige Stadt wird dabei überschrieben. Zum Bestätigen noch einmal klicken.';
+        : unreadable
+          ? 'Der nicht ladbare Stand auf diesem Gerät wird dabei ersetzt. Zum Bestätigen noch einmal klicken.'
+          : 'Die jetzige Stadt wird dabei überschrieben. Zum Bestätigen noch einmal klicken.';
       $('newWarning').hidden = false;
       return;
     }
@@ -1300,6 +1315,7 @@
       sync.disconnect();       // die neue Stadt darf die alte nicht überschreiben
       $('newButton').disabled = false;
     }
+    unreadable = false;
     newCity();
     save();
     $('dialog').hidden = true;
@@ -1322,9 +1338,13 @@
     storage,
     fetch: (url, init) => window.fetch(url, init),
     getSave: save,
+    mayUpload: () => !unreadable,
     applySave(text) {
       const origin = Sim.originOf(state);
-      state = Sim.deserialize(text);
+      state = Sim.deserialize(text); // wirft bei einem kaputten Stand, dann bleibt alles wie es ist
+      unreadable = false;
+      $('loadWarning').hidden = true;
+      $('continueButton').hidden = false;
       // Wurde auf dem anderen Gerät Land gekauft, bleibt der Blick auf derselben Stelle
       shiftCamera(origin);
       resetView();
@@ -1517,7 +1537,7 @@
   let lastCheck = 0;
 
   function playerChanged() {
-    if (!sync || !sync.code) return;
+    if (!sync || !sync.code || unreadable) return;
     sync.touch();
     const now = Date.now();
     waitingSince = waitingSince || now;

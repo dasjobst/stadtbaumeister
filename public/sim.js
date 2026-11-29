@@ -1638,7 +1638,7 @@
   function computeTrade(s) {
     const st = s.stats;
     st.attraction = attractionOf(s);
-    const hightech = hightechJobs(s);
+    let hightech = hightechJobs(s);
     let goods = st.indJobs, extraCom = 0, extraInd = 0;
     st.exported = 0;
     st.visitors = { land: 0, sea: 0, air: 0 };

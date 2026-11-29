@@ -169,6 +169,22 @@ test('Industrie der Stufe 6 zählt weiter als Hightech', () => {
   assert.ok(royalty() >= five);
 });
 
+// Hier stürzte Version 1.8.0 ab: Städte mit diesem Vertrag ließen sich nicht mehr laden
+test('Jeder Handelsvertrag läuft, auch der Hightech-Export, und die Stadt lädt wieder', () => {
+  const s = quarter();
+  put(s, T.AIRPORT, 3, 15);
+  put(s, T.AIRPORT, 7, 15);
+  ready(s);
+  for (const offer of Sim.Region.OFFERS) assert.ok(Sim.setDeal(s, offer.id, true), offer.id);
+  assert.ok(s.stats.deals.hightech && s.stats.deals.hightech.units > 0, JSON.stringify(s.stats.deals.hightech));
+  months(s, 24);
+  for (const i of zonesAt(s, T.IND, 5)) s.level[i] = 6;
+  Sim.recompute(s);
+  assert.ok(s.stats.exported > 0);
+  const text = Sim.serialize(s);
+  assert.strictEqual(Sim.serialize(Sim.deserialize(text)), text);
+});
+
 test('Das Fenster des Zukunftszentrums zählt die Häuser im Quartier', () => {
   const s = quarter();
   months(s, 48);

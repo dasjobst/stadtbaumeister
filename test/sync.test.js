@@ -55,7 +55,12 @@ async function main() {
           return response;
         },
         getSave: () => Sim.serialize(d.state),
-        applySave: (text) => { d.state = Sim.deserialize(text); },
+        mayUpload: () => !d.held,
+        applySave: (text) => {
+          if (d.cannotLoad) throw new Error('lässt sich nicht laden');
+          d.state = Sim.deserialize(text);
+          d.held = false;
+        },
         resolve: async (remote) => { d.asked.push(remote.rev); return d.answer; },
         onAdopt: () => { d.adopted++; }
       });
@@ -278,6 +283,36 @@ async function main() {
     other.sync.adopt(maker.sync.code, await other.sync.fetchCity(maker.sync.code));
     assert.strictEqual(Sim.serialize(other.state), text);
     assert.strictEqual(other.state.level[20 * Sim.SIZE + 19], 6);
+  });
+
+  await test('Kann ein Gerät den Stand nicht laden, überschreibt es online nie etwas', async () => {
+    const maker = device('Stammgerät', 77), broken = device('Fehlerhaftes Gerät', 88);
+    maker.build();
+    assert.strictEqual(await maker.sync.enable(), 'saved');
+    const code = maker.sync.code;
+    const online = JSON.stringify(await maker.sync.fetchCity(code));
+    // Das Gerät ist schon verbunden, sein eigener Stand ist unlesbar: Es zeigt eine leere Ersatzstadt
+    broken.storage.setItem(CloudSync.META_KEY, JSON.stringify({ code, rev: 1, writeIds: [], savedAt: null }));
+    Object.assign(broken, { held: true, cannotLoad: true });
+    broken.start();
+    broken.sync.forgetBase();
+    await broken.sync.check();
+    broken.sync.tick();
+    await broken.sync.save();
+    await broken.sync.save({ keepalive: true });
+    // Auch wer in der Ersatzstadt baut und „dieses Gerät behalten“ wählt, überschreibt nichts
+    broken.answer = 'local';
+    broken.build();
+    await broken.sync.check();
+    await broken.sync.save();
+    assert.strictEqual(JSON.stringify(await maker.sync.fetchCity(code)), online);
+    // Sobald es wieder laden kann, bekommt es die echte Stadt
+    broken.cannotLoad = false;
+    broken.answer = 'remote';
+    await broken.sync.check();
+    assert.strictEqual(Sim.serialize(broken.state), Sim.serialize(maker.state));
+    assert.strictEqual(broken.held, false);
+    assert.strictEqual(JSON.stringify(await maker.sync.fetchCity(code)), online);
   });
 
   await test('Unbekannter Code ändert auf dem Gerät nichts', async () => {
