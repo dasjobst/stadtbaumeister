@@ -262,6 +262,21 @@ test('Im Hintergrund ist Ruhe, danach geht es weiter', () => {
   assert.strictEqual(log.context.state, 'running');
 });
 
+test('Nach einer Unterbrechung auf iPad oder iPhone weckt der nächste Tipp den Ton', () => {
+  const { Context, log } = fakeAudio();
+  const sound = Sound.create({ Context });
+  sound.setOn(true);
+  log.context.state = 'interrupted';
+  sound.wake();
+  assert.strictEqual(log.context.state, 'running');
+  const resumed = log.resumed;
+  sound.wake();
+  assert.strictEqual(log.resumed, resumed, 'läuft er schon, passiert nichts');
+  log.context.state = 'closed';
+  sound.wake();
+  assert.strictEqual(log.resumed, resumed);
+});
+
 test('Ausgeschaltet ruht die Tonausgabe und lässt sich wieder einschalten', () => {
   const { Context, log } = fakeAudio();
   const sound = Sound.create({ Context });

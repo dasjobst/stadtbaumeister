@@ -1262,8 +1262,9 @@
   function sharedWeights(s) {
     const found = new Map();
     for (let a = 0; a < s.type.length; a++) {
-      // Wer ohne Strom dasteht, nimmt keinem laufenden Bau den vollen Anteil
+      // Wer ohne Strom oder ohne Universität dasteht, nimmt keinem laufenden Bau den vollen Anteil
       if (!SHARED.includes(s.type[a]) || s.part[a] || !s.powered[a] || s.burning[a]) continue;
+      if (s.type[a] === T.TECHPARK && !nearUniversity(s, a)) continue;
       if (!found.has(s.type[a])) found.set(s.type[a], []);
       found.get(s.type[a]).push(a);
     }
@@ -2100,7 +2101,8 @@
       });
     }
     checkGoals(s, events);
-    if (s.month % 12 === 2) {
+    // Einmal im Jahr, im ersten Monat eines Quartals: Dann beginnt eine neue Messe
+    if (s.month % 12 === 3) {
       const hall = s.type.findIndex((t, a) => t === T.FAIRGROUND && !s.part[a] && s.active[a]);
       if (hall >= 0) {
         events.push({

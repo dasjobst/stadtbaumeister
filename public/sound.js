@@ -272,7 +272,8 @@
         chain(master, limiter, ctx.destination);
         buildLayers();
       }
-      if (ctx.state === 'suspended' && settings.on && !hidden && ctx.resume) {
+      // Safari auf iPad und iPhone kennt nach Anruf oder Bildschirmsperre auch „interrupted“
+      if (ctx.state !== 'running' && ctx.state !== 'closed' && settings.on && !hidden && ctx.resume) {
         const resumed = ctx.resume();
         if (resumed && resumed.catch) resumed.catch(() => {});
       }

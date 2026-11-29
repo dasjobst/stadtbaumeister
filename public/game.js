@@ -106,8 +106,8 @@
     removeItem(key) { try { localStorage.removeItem(key); } catch (e) { /* gesperrt */ } }
   };
 
-  // Ließ sich der gespeicherte Stand nicht laden, wird nichts überschrieben, weder hier noch online.
-  // Das gilt, bis ein Stand von online geladen oder bewusst eine neue Stadt begonnen wird
+  // Ließ sich der gespeicherte Stand nicht laden, wird nichts überschrieben, weder hier noch online, und nichts
+  // von selbst abgeglichen. Das gilt, bis der Spieler einen Online-Stand lädt oder eine neue Stadt beginnt
   let unreadable = false;
 
   function save() {
@@ -1339,6 +1339,7 @@
     fetch: (url, init) => window.fetch(url, init),
     getSave: save,
     mayUpload: () => !unreadable,
+    hasCity: () => state.type.some((t) => t !== T.NONE),
     applySave(text) {
       const origin = Sim.originOf(state);
       state = Sim.deserialize(text); // wirft bei einem kaputten Stand, dann bleibt alles wie es ist
@@ -1421,7 +1422,7 @@
     const online = Sim.deserialize(remote.save);
     return choose({
       title: 'Zwei verschiedene Stände',
-      text: 'Du hast hier etwas geändert und inzwischen auch auf einem anderen Gerät. Nur ein Stand kann bleiben, der andere wird verworfen.',
+      text: 'Auf diesem Gerät und online liegen verschiedene Stände. Nur einer kann bleiben, der andere wird verworfen.',
       remote: {
         name: 'Anderes Gerät (online)',
         detail: `${describe(online)} · gespeichert ${formatTime(remote.savedAt)}`,
@@ -1439,7 +1440,8 @@
     };
     const code = CloudSync.parseCode(input);
     if (!code) { showError('Das ist kein gültiger Link oder Code. Ein Code hat 24 Zeichen.'); return false; }
-    if (code === sync.code) {
+    // Ist der Stand hier unlesbar, holt auch der eigene Code den Online-Stand ganz neu
+    if (code === sync.code && !unreadable) {
       await sync.check();
       $('dialog').hidden = true;
       return true;
@@ -1486,6 +1488,12 @@
     $('cloudSection').scrollIntoView({ block: 'nearest' });
   });
   $('cloudEnable').addEventListener('click', async () => {
+    if (unreadable) {
+      // Die Ersatzstadt wird nirgends gespeichert, ein Link dazu liefe ins Leere
+      $('cloudError').textContent = 'Das geht erst, wenn dein Spielstand geladen ist oder du eine neue Stadt begonnen hast.';
+      $('cloudError').hidden = false;
+      return;
+    }
     $('cloudEnable').disabled = true;
     await sync.enable();
     $('cloudEnable').disabled = false;
@@ -1547,7 +1555,7 @@
   }
 
   function checkOnline() {
-    if (!sync || !sync.code || Date.now() - lastCheck < 3000) return Promise.resolve();
+    if (!sync || !sync.code || unreadable || Date.now() - lastCheck < 3000) return Promise.resolve();
     lastCheck = Date.now();
     return sync.check();
   }
@@ -1555,7 +1563,7 @@
   if (sync) {
     // Ein offen vergessenes Gerät soll nicht endlos weiterspeichern
     setInterval(() => {
-      if (!sync.code || document.hidden) return;
+      if (!sync.code || unreadable || document.hidden) return;
       const idleFor = Date.now() - lastInput;
       if (sync.status === 'offline' || sync.status === 'error') sync.check();
       else if (idleFor < PROGRESS_INTERVAL * 2) sync.save();
@@ -1759,9 +1767,10 @@
   openDialog(Boolean(saved));
   const linked = takeLinkedCode();
   if (sync) {
-    // Fehlt der lokale Stand, darf die leere Ersatzstadt den Online-Stand nicht überschreiben
-    if (!saved && sync.code) sync.forgetBase();
-    (sync.code ? sync.check() : Promise.resolve()).then(() => { if (linked) loadByCode(linked); });
+    // Fehlt der lokale Stand, darf die leere Ersatzstadt den Online-Stand nicht überschreiben.
+    // Ist er nur unlesbar, bleibt die Grundlage erhalten: Er kann der neuere sein
+    if (!saved && !unreadable && sync.code) sync.forgetBase();
+    (sync.code && !unreadable ? sync.check() : Promise.resolve()).then(() => { if (linked) loadByCode(linked); });
   }
   requestAnimationFrame((t) => { lastFrame = t; requestAnimationFrame(frame); });
 })();

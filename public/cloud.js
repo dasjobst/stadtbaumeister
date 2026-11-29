@@ -43,6 +43,7 @@
    *   endpoint   – Adresse der Server-Funktion
    *   getSave()  – aktueller Spielstand als Text
    *   mayUpload() – falsch, solange der Stand auf dem Gerät nicht der richtige ist: dann wird nur gelesen
+   *   hasCity() – steht auf dem Gerät eine bebaute Stadt?
    *   applySave(text) – fremden Spielstand übernehmen
    *   resolve(remote) – beide Seiten wurden verändert: liefert 'remote' oder 'local'
    *   onStatus(status), onAdopt(remote)
@@ -52,6 +53,7 @@
     const endpoint = options.endpoint || '/api/city';
     const onStatus = options.onStatus || (() => {});
     const mayUpload = options.mayUpload || (() => true);
+    const hasCity = options.hasCity || (() => false);
     const onAdopt = options.onAdopt || (() => {});
 
     // rev und base (dessen Kennung): letzter gemeinsamer Stand. baseCarried: Er kam von hier
@@ -146,8 +148,10 @@
         writeMeta();
       }
       let choice = 'remote';
+      // Ist unbekannt, worauf der Stand hier aufbaut, lässt sich nicht sagen, welcher neuer ist
+      const unsure = !meta.rev && hasCity() && getSave() !== remote.save;
       // Wer nicht hochladen darf, übernimmt immer den Online-Stand
-      if (changes > synced && mayUpload()) {
+      if ((changes > synced || unsure) && mayUpload()) {
         setStatus('conflict');
         choice = await resolve(remote);
         if (!still()) return 'stale';

@@ -56,6 +56,7 @@ async function main() {
         },
         getSave: () => Sim.serialize(d.state),
         mayUpload: () => !d.held,
+        hasCity: () => d.state.type.some((t) => t !== Sim.T.NONE),
         applySave: (text) => {
           if (d.cannotLoad) throw new Error('lässt sich nicht laden');
           d.state = Sim.deserialize(text);
@@ -344,6 +345,35 @@ async function main() {
     assert.strictEqual(await pc.sync.check(), 'adopted');
     assert.strictEqual(Sim.serialize(pc.state), online);
     assert.deepStrictEqual(pc.asked, []);
+  });
+
+  await test('Ist die Grundlage unbekannt, wird eine bebaute Stadt nie ohne Rückfrage ersetzt', async () => {
+    const tablet = device('Tablet mit altem Stand', 91), desk = device('Rechner mit neuerem Stand', 92);
+    tablet.build();
+    await tablet.sync.enable();
+    // Der Rechner hat weitergebaut, seine Verbindung wurde aber zurückgesetzt (wie nach Version 1.8.0)
+    desk.state = Sim.deserialize(Sim.serialize(tablet.state));
+    desk.build();
+    desk.build();
+    const newer = Sim.serialize(desk.state);
+    desk.storage.setItem(CloudSync.META_KEY, JSON.stringify({ code: tablet.sync.code, rev: 0, writeIds: [], savedAt: null }));
+    desk.start();
+    desk.answer = 'local';
+    await desk.sync.check();
+    assert.deepStrictEqual(desk.asked, [1], 'es wird gefragt');
+    assert.strictEqual(Sim.serialize(desk.state), newer);
+    assert.strictEqual((await tablet.sync.fetchCity(tablet.sync.code)).save, newer, 'die Wahl gilt auch online');
+  });
+
+  await test('Ist die Grundlage unbekannt, aber der Stand derselbe, wird nicht gefragt', async () => {
+    const first = device('Erstgerät', 93), same = device('Gleicher Stand', 94);
+    first.build();
+    await first.sync.enable();
+    same.state = Sim.deserialize(Sim.serialize(first.state));
+    same.storage.setItem(CloudSync.META_KEY, JSON.stringify({ code: first.sync.code, rev: 0, writeIds: [], savedAt: null }));
+    same.start();
+    await same.sync.check();
+    assert.deepStrictEqual(same.asked, []);
   });
 
   await test('Trennen verwirft eine noch laufende Antwort', async () => {

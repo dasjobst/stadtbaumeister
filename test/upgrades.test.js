@@ -291,6 +291,25 @@ test('Ein Technologiepark braucht eine Universität in der Nähe und macht die I
   assert.strictEqual(s.active[find(s, T.TECHPARK)], 0);
 });
 
+test('Ein stillstehender Technologiepark nimmt dem laufenden nichts weg', () => {
+  const s = powered();
+  const demand = () => ready(s).stats.baseInd;
+  const none = demand();
+  put(s, T.UNIVERSITY, 5, 16);
+  put(s, T.TECHPARK, 12, 16);
+  const alone = demand() - none;
+  assert.ok(alone > 0);
+  put(s, T.UNIVERSITY, 46, 16);
+  put(s, T.TECHPARK, 39, 16);
+  ready(s);
+  const idle = find(s, T.TECHPARK, 1);
+  // Der zweite ist höher ausgebaut und stünde damit an erster Stelle; dann fällt seine Universität weg
+  for (const j of Sim.footprint(s, idle)) s.stage[j] = 1;
+  Sim.build(s, [[46, 16]], Sim.BULLDOZE);
+  assert.strictEqual(demand() - none, alone);
+  assert.strictEqual(s.active[idle], 0);
+});
+
 test('Mit Kongresszentrum wächst das Vertrauen der Rathäuser schneller', () => {
   const run = (congress) => {
     const s = powered();
@@ -318,7 +337,9 @@ test('Einmal im Jahr wird die Messe gemeldet, ohne den Spielzufall zu verändern
   let news = 0;
   for (let k = 0; k < 36; k++) {
     const events = Sim.tick(s);
-    news += events.filter((e) => e.kind === 'fair').length;
+    const announced = events.filter((e) => e.kind === 'fair').length;
+    if (announced) assert.strictEqual(s.month % 3, 0, 'gemeldet wird, wenn die Messe beginnt');
+    news += announced;
     names.add(s.stats.business.fair);
   }
   assert.strictEqual(news, 3);
