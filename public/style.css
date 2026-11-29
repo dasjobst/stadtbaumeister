@@ -416,6 +416,13 @@ input[type="text"] {
   min-width: 0;
 }
 #cloudButton { font-size: 12px; white-space: nowrap; }
+#soundButton { min-width: 36px; }
+#soundPanel { position: fixed; right: 8px; z-index: 6; width: 250px; max-width: calc(100vw - 16px); padding: 10px 12px; }
+#soundPanel[hidden] { display: none; }
+#soundPanel label { display: block; margin: 0 0 8px; font-size: 13px; }
+#soundPanel .volume input { display: block; width: 100%; margin-top: 4px; }
+#soundPanel .volume input:disabled { opacity: .4; }
+#soundPanel p { margin: 0; font-size: 11px; color: #9fb0c0; }
 #cloudButton[data-status="saved"] { border-color: #3fae6a; }
 #cloudButton[data-status="offline"], #cloudButton[data-status="error"] { border-color: #ff7b6b; color: #ffb3a8; }
 #cloudSection { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .14); }

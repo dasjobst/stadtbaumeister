@@ -1003,7 +1003,7 @@
     patch(-half * 0.2, half * 0.35, half * 0.7, half - 0.04, '#7d6a4c');
     raised();
     const width = (size - 1) + 0.56, depth = width * 0.8;
-    const floors = size > 1 ? 3 : [1, 1, 2, 4, 6, 9][level];
+    const floors = size > 1 ? 3 : [1, 1, 2, 4, 6, 9, 12][level];
     const storey = 6;
     box(-0.06, -0.08, width + 0.04, depth + 0.04, 2, [150, 146, 136]);
     for (let f = 0; f < floors; f++) {

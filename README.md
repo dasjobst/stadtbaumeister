@@ -21,9 +21,11 @@ Ohne Build-Schritt; die Grafik entsteht vollständig per Code.
 | 4 Stadt | 2.000 | Geothermie, Gaskraftwerk, Müllheizkraftwerk, Umwelt-Campus, Vertikale Farm, Hafen, Universität, Zoo, Museum, Stadion, Hotel, Rechenzentrum |
 | 5 Großstadt | 5.000 | Wasserstoffwerk, Flughafen, Freizeitpark, Messegelände, Kongresszentrum, Technologiepark, Konzerthaus |
 | 6 Metropole | 12.000 | Fernsehturm |
-| 7 Weltstadt | 25.000 | – (Zielstufe) |
+| 7 Weltstadt | 25.000 | Zukunftszentrum |
+| 8 Megastadt | 45.000 | Ausbau zur Klimaquartier-Zentrale |
+| 9 Zukunftsmetropole | 65.000 | Ausbau zum Zukunftsforum |
 
-Zonen wachsen über 5 Stufen mit je 4 Bauarten. Je nach Stufe brauchen sie Bodenwert, Dienste und
+Zonen wachsen über 5 Stufen, im Zukunftsquartier über 6, mit je 4 Bauarten. Je nach Stufe brauchen sie Bodenwert, Dienste und
 Freizeitangebot; mit **Ansehen** zeigt eine Checkliste, was fehlt. Im Menü schaltet **Freies Bauen**
 alles sofort frei.
 
@@ -108,8 +110,45 @@ nach einem Abriss beginnt man wieder von vorn.
 | Schule | Gesamtschule (5.000 €) | Bildungscampus (25.000 €) |
 | Museum | Museumsquartier (18.000 €) | Nationalmuseum (110.000 €) |
 | Stadion | Arena (40.000 €) | Olympiapark (160.000 €) |
+| Zukunftszentrum | Klimaquartier-Zentrale (60.000 €) | Zukunftsforum (180.000 €) |
 
 Die Bedingungen, Preise und Werte stehen in `public/upgrades.js`.
+
+## Zukunftsquartier
+
+Ab der **Weltstadt** gibt es im Menü „Wirtschaft“ das **Zukunftszentrum** (25.000 €,
+150 € Unterhalt, 2 × 2 Felder, an einer Straße). Rundherum entsteht ein Zukunftsquartier:
+8 Felder weit, als Klimaquartier-Zentrale 12 und als Zukunftsforum 16 Felder.
+
+Dort wachsen Wohn-, Gewerbe- und Industriegebiete auf **Stufe 6**, wenn
+
+- die ganze Stadt mindestens 80 % Ökostrom nutzt,
+- alles erfüllt ist, was die Stufe davor an Diensten verlangt, und dazu bei Wohnhäusern Bodenwert 62 %,
+  Freizeit 60 % und Nahverkehr, bei Gewerbe Bodenwert 56 % und Nahverkehr.
+
+| Stufe 5 → 6 | Wohnen | Gewerbe | Industrie |
+| --- | --- | --- | --- |
+| Einwohner bzw. Arbeitsplätze je Feld | 72 → 110 | 42 → 64 | 36 → 48 |
+
+Häuser der Stufe 6 brauchen nicht mehr Strom als auf Stufe 5, heizen sparsamer, und die Industrie stößt
+deutlich weniger aus. Sie ziehen aber mehr Verkehr nach sich. Wird das Zentrum abgerissen, bleiben sie
+stehen; neue entstehen dann nicht mehr. **Ansehen** auf das Zentrum zeigt, wie viele Gebäude im Umkreis
+schon auf Stufe 6 sind.
+
+## Stadtgeräusche
+
+Der Lautsprecher in der oberen Leiste schaltet den Ton ein; anfangs ist er aus. Die Einstellung samt
+Lautstärke gilt nur für das Gerät und steht nicht im Spielstand.
+
+- **Je nach Bildausschnitt:** Wind, Verkehr, Stimmen in Geschäftsvierteln, Industrie und Wasser. Nah
+  herangezoomt wird es deutlicher, von weit oben hört man mehr Wind.
+- **Besondere Orte:** Vögel, Kinder, Züge, Flugzeuge, Schiffe und Möwen, Stadionjubel, Karussell, Zootiere,
+  Baustellen, Sirenen bei Bränden und ein leises Summen im Zukunftsquartier.
+- **Tag und Nacht:** Nachts ist es ruhiger, statt Vögeln hört man Grillen und ab und zu eine Eule.
+- **Signale:** Bauen, Abriss, Ausbau, neue Stadtstufe, Umweltziel, Messe, Brand und leere Kasse.
+
+Alle Klänge erzeugt der Browser selbst (Web Audio, `public/sound.js`); es gibt keine Audiodateien. Der Ton
+läuft neben der Spielschleife und würfelt nicht mit dem Spielzufall.
 
 ## Statistik und Stimmen
 
@@ -229,6 +268,7 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | `public/relations.js` | Rathäuser, Vertrauen, Vorhaben und Ausprägungen |
 | `public/personas.js` | die zehn Menschen: Biografien und was gespeichert wird |
 | `public/upgrades.js` | Ausbaustufen: Preise, Bedingungen und Werte; die Messen |
+| `public/sound.js` | Stadtgeräusche: was wann zu hören ist und wie es klingt |
 | `public/sim.js` | Spiellogik, läuft auch in Node |
 | `public/report.js` | Gebäudestatistik, Handelsübersicht, Stimmen der Einwohner |
 | `public/people.js` | Einzug, laufende Berichte, Beobachtungen |
@@ -237,6 +277,7 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | `public/cloud.js` | Abgleich mit dem Online-Stand |
 | `public/art.js` | Zeichen-Bausteine, Straßen, Gleise, Natur, Baustellen |
 | `public/art-zones.js` | die 60 Bauarten der Zonengebäude |
+| `public/art-future.js` | Zonen der Stufe 6 und das Zukunftszentrum |
 | `public/art-civic.js` | Verkehrs-, Freizeit- und Unterhaltungsbauten |
 | `public/art-eco.js` | U-Bahn-Station, saubere Energie und Umwelttechnik |
 | `public/art-units.js` | umgebaute Gebäude der Großanlagen |
@@ -255,8 +296,9 @@ npm install
 npm test
 ```
 
-Gespeichert wird in Format 6, mit Wirtschaftsbauten, Konzerthaus oder Ausbaustufen in Format 7. Ältere
-Spielstände lassen sich weiter laden. Eine ältere, noch offene Seite kann Format 7 nicht lesen.
+Gespeichert wird in Format 6, mit Wirtschaftsbauten, Konzerthaus oder Ausbaustufen in Format 7, mit
+Zukunftszentrum, Zonen der Stufe 6 oder einer Stadtstufe nach der Weltstadt in Format 8. Ältere
+Spielstände lassen sich weiter laden. Eine ältere, noch offene Seite kann neuere Formate nicht lesen.
 
 Getestet werden die Spielregeln (auch das Laden alter Spielstände und jede Ausbaustufe), alle Zeichnungen
 von Straßen, Gleisen und Gebäuden, Statistiken und Stimmen, die zehn

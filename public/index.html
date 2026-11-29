@@ -44,8 +44,16 @@
       <button data-speed="3" title="Sehr schnell">▶▶▶</button>
     </div>
     <button id="cloudButton" title="Online-Speichern"><span aria-hidden="true">☁</span> <span id="cloudLabel">Nur dieses Gerät</span></button>
+    <button id="soundButton" type="button" aria-controls="soundPanel" aria-expanded="false">🔇</button>
     <button id="menuButton">Menü</button>
   </header>
+
+  <div id="soundPanel" class="panel" role="group" aria-label="Ton" hidden>
+    <label class="check"><input type="checkbox" id="soundOn"> Stadtgeräusche und Signale</label>
+    <label class="volume">Lautstärke <input type="range" id="soundVolume" min="0" max="100" step="5"></label>
+    <p>Du hörst, was gerade im Bild ist. Nah herangezoomt wird es deutlicher. Gilt nur für dieses Gerät.</p>
+    <p id="soundMissing" class="warning" hidden>Dieser Browser kann keinen Ton erzeugen.</p>
+  </div>
 
   <nav id="tools" class="panel" aria-label="Werkzeuge"></nav>
   <div id="flyout" class="panel" aria-label="Gebäude" hidden></div>
@@ -97,10 +105,12 @@
         <li>Zeit laufen lassen. Die Balken oben zeigen, was gerade gefragt ist.</li>
         <li>Mit den Einwohnern steigt die <b>Stadtstufe</b>. Sie schaltet neue Gebäude frei.</li>
       </ol>
-      <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
+      <p>Häuser wachsen über 5 Stufen, im Zukunftsquartier über 6. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
       <p>Straßen und Gleise bis zum Kartenrand führen zu den Nachbarstädten: Unter <b>Handel</b> schließt du Verträge. Gleiche Großbauten direkt nebeneinander werden eine Einheit, etwa ein Hauptbahnhof. Im <b>Stadtbericht</b> sprechen die Einwohner.</p>
       <p>Wird es eng, kannst du ab der Stufe „Stadt“ unter <b>Land kaufen</b> die Karte erweitern.</p>
       <p>Unter <b>Wirtschaft</b> stehen Messe, Kongresszentrum, Hotels, Technologiepark und Rechenzentrum. Diese Bauten, das Konzerthaus, Schulen, Museen und Stadien lassen sich <b>ausbauen</b>: mit „Ansehen“ anklicken.</p>
+      <p>Ab der Stufe „Weltstadt“ gibt es dort das <b>Zukunftszentrum</b>: Rundherum entsteht ein <b>Zukunftsquartier</b>, in dem Häuser bei mindestens 80 % Ökostrom auf Stufe 6 wachsen. Danach warten die Stadtstufen „Megastadt“ und „Zukunftsmetropole“.</p>
+      <p>Mit dem Lautsprecher oben schaltest du <b>Stadtgeräusche</b> ein: Verkehr, Vögel, Wasser, Züge oder Stadionjubel, je nachdem, was gerade im Bild ist.</p>
       <p>Zehn Menschen ziehen nach und nach ein. Unter <b>Gespräche</b> liest du ihre Berichte, chattest mit ihnen, gibst ihnen Anweisungen und sprichst mit den Rathäusern der Nachbarstädte. Unter <b>Steuern &amp; Förderung</b> stellst du alles einzeln ein.</p>
       <p>Oben zeigt der <b>Öko-Index</b> CO₂, Ökostrom, Luft, Müll und Wasser. Dort findest du auch Förderprogramme und Umweltziele mit Prämien.</p>
       <p class="keys">
@@ -306,12 +316,14 @@
   <script src="people.js"></script>
   <script src="talk.js"></script>
   <script src="cloud.js"></script>
+  <script src="sound.js"></script>
   <script src="art.js"></script>
   <script src="art-zones.js"></script>
   <script src="art-civic.js"></script>
   <script src="art-eco.js"></script>
   <script src="art-units.js"></script>
   <script src="art-business.js"></script>
+  <script src="art-future.js"></script>
   <script src="landscape.js"></script>
   <script src="render.js"></script>
   <script src="vehicles.js"></script>

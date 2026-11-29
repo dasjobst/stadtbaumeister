@@ -258,7 +258,26 @@ async function main() {
     const broken = JSON.parse(text);
     delete broken.stage;
     assert.strictEqual((await send(JSON.stringify(broken))).status, 400, 'ohne Stufen');
-    assert.strictEqual((await send(JSON.stringify({ ...JSON.parse(text), version: 8 }))).status, 400, 'unbekanntes Format');
+    assert.strictEqual((await send(JSON.stringify({ ...JSON.parse(text), version: 9 }))).status, 400, 'unbekanntes Format');
+  });
+
+  await test('Eine Stadt mit Zukunftsquartier (Format 8) geht online und kommt vollständig an', async () => {
+    const maker = device('Zukunftsstadt', 55), other = device('Tablet', 66);
+    maker.state.sandbox = true;
+    maker.state.money = 1e6;
+    maker.state.terrain.fill(0);
+    Sim.recompute(maker.state);
+    assert.ok(Sim.build(maker.state, [[20, 21]], Sim.T.ROAD).built);
+    assert.ok(Sim.build(maker.state, [[19, 20]], Sim.T.RES).built);
+    maker.state.level[20 * Sim.SIZE + 19] = Sim.FUTURE_LEVEL;
+    assert.ok(Sim.build(maker.state, [[20, 22]], Sim.T.FUTUREHUB).built);
+    Sim.recompute(maker.state);
+    const text = Sim.serialize(maker.state);
+    assert.strictEqual(JSON.parse(text).version, 8);
+    assert.strictEqual(await maker.sync.enable(), 'saved');
+    other.sync.adopt(maker.sync.code, await other.sync.fetchCity(maker.sync.code));
+    assert.strictEqual(Sim.serialize(other.state), text);
+    assert.strictEqual(other.state.level[20 * Sim.SIZE + 19], 6);
   });
 
   await test('Unbekannter Code ändert auf dem Gerät nichts', async () => {

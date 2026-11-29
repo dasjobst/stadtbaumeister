@@ -76,7 +76,7 @@ test('Gleise und Bahnübergänge lassen sich in jeder Form zeichnen', () => {
   });
 });
 
-for (const file of ['art-zones.js', 'art-civic.js', 'art-eco.js', 'art-units.js', 'art-business.js']) {
+for (const file of ['art-zones.js', 'art-civic.js', 'art-eco.js', 'art-units.js', 'art-business.js', 'art-future.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8'), { window });
 }
 
@@ -116,6 +116,34 @@ test('Jedes Gebäude lässt sich in jeder Ausbaustufe zeichnen, mit und ohne Str
   }
   assert.strictEqual(broken.length, 0, `${broken.length} Zeichnungen brechen ab, zuerst ${broken[0]}`);
   assert.ok(drawn > 100, `nur ${drawn} Zeichnungen geprüft`);
+});
+
+test('Jedes Zonenhaus lässt sich auf jeder Stufe zeichnen, mit und ohne Strom', () => {
+  const broken = [];
+  const looks = new Set();
+  for (const type of [Sim.T.RES, Sim.T.COM, Sim.T.IND]) {
+    for (let level = 1; level <= Sim.MAX_LEVEL; level++) {
+      const list = window.ArtZones.DESIGNS[type][level - 1];
+      assert.strictEqual(list.length, 4, `Zone ${type}, Stufe ${level}`);
+      list.forEach((entry, design) => {
+        for (const powered of [true, false]) {
+          for (const variant of [0, 1]) {
+            try {
+              paint({ kind: 'zone', type, level, design, variant, powered });
+            } catch (error) {
+              broken.push(`${entry.name} Stufe ${level}: ${error.message}`);
+            }
+          }
+        }
+        looks.add(trace({ kind: 'zone', type, level, design, variant: 0, powered: true }));
+      });
+      // Jede Bauart, die gespeichert sein kann, führt zu einem Entwurf
+      for (let style = 0; style < 24; style++) assert.ok(window.ArtZones.resolve(type, level, style).name);
+    }
+    for (let level = 1; level <= Sim.MAX_LEVEL; level++) paint({ kind: 'site', type, level, size: 1, variant: 0 });
+  }
+  assert.strictEqual(broken.length, 0, `${broken.length} Zeichnungen brechen ab, zuerst ${broken[0]}`);
+  assert.strictEqual(looks.size, 3 * Sim.MAX_LEVEL * 4, 'jeder Entwurf sieht anders aus');
 });
 
 test('Jede Ausbaustufe sieht anders aus als die davor', () => {

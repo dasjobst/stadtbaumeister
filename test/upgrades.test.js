@@ -67,6 +67,7 @@ function capital() {
   put(s, T.STADIUM, 45, 6);
   put(s, T.BUS, 45, 9);
   put(s, T.SCHOOL, 49, 7);
+  put(s, T.FUTUREHUB, 45, 19);
   // Wald im Süden gleicht die Flughäfen aus, damit der Öko-Index hoch genug ist
   for (let y = 40; y < N; y++) {
     for (let x = 0; x < N; x++) if (s.type[at(x, y)] === T.NONE) s.terrain[at(x, y)] = Sim.TERRAIN.FOREST;
@@ -88,7 +89,8 @@ test('Jede Ausbaustufe ist erreichbar, wenn die Stadt alles Nötige hat', () => 
   const s = capital();
   // Reihenfolge wie im Spiel: erst Betten, dann was sie braucht
   for (let n = 0; n < 4; n++) raise(s, find(s, T.HOTEL, n));
-  for (const type of [T.DATACENTER, T.CONGRESS, T.FAIRGROUND, T.TECHPARK, T.CONCERTHALL, T.MUSEUM, T.STADIUM, T.SCHOOL]) {
+  for (const type of [T.DATACENTER, T.CONGRESS, T.FAIRGROUND, T.TECHPARK, T.CONCERTHALL, T.MUSEUM, T.STADIUM, T.SCHOOL,
+    T.FUTUREHUB]) {
     const a = find(s, type);
     raise(s, a);
     raise(s, a);
@@ -98,7 +100,8 @@ test('Jede Ausbaustufe ist erreichbar, wenn die Stadt alles Nötige hat', () => 
   }
   raise(s, find(s, T.HOTEL, 0));
   assert.deepStrictEqual(Object.keys(Sim.STAGES).map(Number).sort((a, b) => a - b),
-    [T.SCHOOL, T.MUSEUM, T.STADIUM, T.FAIRGROUND, T.CONGRESS, T.HOTEL, T.TECHPARK, T.DATACENTER, T.CONCERTHALL].sort((a, b) => a - b));
+    [T.SCHOOL, T.MUSEUM, T.STADIUM, T.FAIRGROUND, T.CONGRESS, T.HOTEL, T.TECHPARK, T.DATACENTER, T.CONCERTHALL,
+      T.FUTUREHUB].sort((a, b) => a - b));
   // Auch alle Statistiken sind danach lesbar
   for (let a = 0; a < s.type.length; a++) {
     if (!Sim.STAGES[s.type[a]] || s.part[a]) continue;

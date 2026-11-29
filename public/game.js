@@ -20,7 +20,7 @@
     service: [T.POLICE, T.FIRE, T.SCHOOL, T.HOSPITAL, T.UNIVERSITY],
     leisure: [T.PARK, T.PLAYGROUND, T.SPORTS, T.POOL, T.CITYPARK, T.MARINA, T.ZOO],
     fun: [T.MARKET, T.CINEMA, T.THEATER, T.CONCERTHALL, T.MUSEUM, T.STADIUM, T.FUNPARK, T.TVTOWER],
-    business: [T.HOTEL, T.DATACENTER, T.FAIRGROUND, T.CONGRESS, T.TECHPARK]
+    business: [T.HOTEL, T.DATACENTER, T.FAIRGROUND, T.CONGRESS, T.TECHPARK, T.FUTUREHUB]
   };
   const SHAPES = {
     [T.ROAD]: 'line', [T.AVENUE]: 'line', [T.RAIL]: 'line',
@@ -277,7 +277,7 @@
     const rows = [], checks = [];
 
     if (Sim.isZone(type)) {
-      subtitle = `${b.name} · Stufe ${level} von ${Sim.MAX_LEVEL}`;
+      subtitle = `${b.name} · Stufe ${level} von ${Sim.MAX_LEVEL}${level >= Sim.FUTURE_LEVEL ? ' · Zukunftsquartier' : ''}`;
       if (level) title = ArtZones.resolve(type, level, state.style[i]).name;
       if (type === T.RES) rows.push(['Einwohner', Sim.RES_POP[level]]);
       else rows.push(['Arbeitsplätze', (type === T.COM ? Sim.COM_JOBS : Sim.IND_JOBS)[level]]);
@@ -399,6 +399,7 @@
       const result = Sim.upgrade(state, i);
       if (!result.ok) { notice(result.reason); return; }
       toast(`🏗️ Ausbau läuft: ${result.name}`, 'good');
+      sound.play('upgrade');
       save();
       playerChanged();
       updateHud();
@@ -575,7 +576,7 @@
     view.preview = [...marked.values()];
 
     const building = Sim.BUILDINGS[tool.id];
-    const reach = building && (building.radius || (building.transit && building.transit[1]) ||
+    const reach = building && (building.radius || building.future || (building.transit && building.transit[1]) ||
       (building.charging && building.charging[1]) || (building.leisure && building.leisure[1]));
     if (reach && cursors.length) {
       const n = Sim.sizeOf(tool.id), half = (n - 1) / 2;
@@ -630,6 +631,9 @@
     if (result.formed) toast(`★ ${result.formed}: Die Gebäude wurden zu einer Großanlage umgebaut.`, 'good');
     if (result.broke) notice('Dafür reicht das Geld nicht.');
     else if (!result.built && result.reason) notice(result.reason);
+    if (result.formed) sound.play('upgrade');
+    else if (result.built) sound.play([Sim.BULLDOZE, Sim.UNTUBE].includes(activeTool()) ? 'bulldoze' : 'build');
+    else if (result.broke || result.reason) sound.play('deny');
     if (result.built) { updateHud(); save(); playerChanged(); }
   }
 
@@ -639,9 +643,18 @@
   // Welche Ausbaustufen werden mit dieser Stadtstufe möglich?
   const zoneNews = (rank) => Sim.LEVEL_RANK.map((needed, level) => (needed === rank && level > 1 ? level : 0)).filter(Boolean);
 
+  // Welche Gebäude lassen sich ab dieser Stadtstufe weiter ausbauen?
+  const upgradeNews = (rank) => Object.values(Sim.STAGES)
+    .flatMap((stages) => stages.filter((stage, k) => k && stage.rank === rank).map((stage) => stage.name));
+
   function describeUnlocks(rank) {
     const parts = unlockNames(rank);
-    for (const level of zoneNews(rank)) parts.push(`Zonen dürfen auf Stufe ${level} wachsen`);
+    for (const level of zoneNews(rank)) {
+      parts.push(level >= Sim.FUTURE_LEVEL
+        ? `Im Zukunftsquartier dürfen Zonen auf Stufe ${level} wachsen` : `Zonen dürfen auf Stufe ${level} wachsen`);
+    }
+    const upgrades = upgradeNews(rank);
+    if (upgrades.length) parts.push(`Ausbau möglich: ${upgrades.join(', ')}`);
     return parts;
   }
 
@@ -682,6 +695,7 @@
   function celebrate(event) {
     for (const type of event.unlocks) freshCategories.add(Sim.BUILDINGS[type].cat);
     refreshToolbar();
+    sound.play('rank');
     if (state.sandbox) { toast(event.text, 'good'); return; }
     keys.clear();
     drag = null;
@@ -1570,12 +1584,83 @@
     if (linked && sync) loadByCode(linked);
   });
 
+  /* ---------- Ton ---------- */
+  const LISTEN_MS = 250;
+  const sound = Sound.create({ storage });
+
+  // Welche Felder sind gerade zu sehen? Gleichmäßig über das Bild verteilte Stichproben
+  function tilesInView(columns = 24, rows = 18) {
+    const tiles = [];
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const [x, y] = renderer.tileAt(((column + 0.5) / columns) * canvas.clientWidth,
+          ((row + 0.5) / rows) * canvas.clientHeight);
+        tiles.push(inMap(x, y) ? y * state.size + x : -1);
+      }
+    }
+    return tiles;
+  }
+
+  // Läuft neben der Spielschleife, damit der Ton sie nie anhalten kann
+  function listen() {
+    if (!state || !sound.on || document.hidden) return;
+    sound.update(Sound.mix(Sound.analyse(state, tilesInView()), {
+      night: view.light.night, zoom: cam.zoom, paused: speed === 0, covered: modalOpen(),
+      electric: Sim.hasPolicy(state, 'emobil')
+    }), LISTEN_MS / 1000);
+  }
+  setInterval(listen, LISTEN_MS);
+
+  function showSound() {
+    $('soundButton').textContent = sound.on ? '🔊' : '🔇';
+    $('soundButton').title = sound.on ? 'Ton ist an' : 'Ton ist aus';
+    $('soundButton').setAttribute('aria-label', $('soundButton').title);
+    $('soundOn').checked = sound.on;
+    $('soundVolume').value = Math.round(sound.volume * 100);
+    $('soundVolume').disabled = !sound.on;
+    $('soundMissing').hidden = sound.available();
+    $('soundOn').disabled = !sound.available();
+  }
+
+  function openSound(open) {
+    const panel = $('soundPanel');
+    panel.hidden = !open;
+    $('soundButton').setAttribute('aria-expanded', String(open));
+    if (open) panel.style.top = `${Math.round($('topbar').getBoundingClientRect().bottom) + 6}px`;
+  }
+
+  $('soundButton').addEventListener('click', () => {
+    openSound($('soundPanel').hidden);
+    $('soundButton').blur();
+  });
+  $('soundOn').addEventListener('change', (e) => {
+    sound.setOn(e.target.checked);
+    showSound();
+    sound.play('goal');
+  });
+  $('soundVolume').addEventListener('input', (e) => sound.setVolume(Number(e.target.value) / 100));
+  $('soundVolume').addEventListener('change', () => sound.play('build'));
+  // Ein Klick daneben oder Esc schließt das Fensterchen wieder
+  window.addEventListener('pointerdown', (e) => {
+    if (!$('soundPanel').hidden && !$('soundPanel').contains(e.target) && e.target !== $('soundButton')) openSound(false);
+  }, true);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('soundPanel').hidden) openSound(false); });
+  // War der Ton zuletzt an, darf er erst nach einem Klick oder Tastendruck wieder starten
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) {
+    window.addEventListener(type, () => sound.wake(), { capture: true, passive: true });
+  }
+  document.addEventListener('visibilitychange', () => sound.setHidden(document.hidden));
+  showSound();
+
   /* ---------- Spielschleife ---------- */
   function step() {
     const events = Sim.tick(state);
     panels.month(People.month(state), events.filter((event) => event.kind === 'diplomacy'));
     for (const event of events) {
       if (event.kind === 'diplomacy') continue;
+      // Feuer ist die einzige Warnung mit einem Ort auf der Karte; neue Stadtstufen klingen in `celebrate`
+      if (event.kind === 'goal' || event.kind === 'fair') sound.play(event.kind);
+      else if (event.kind === 'alarm') sound.play(event.x === undefined ? 'deny' : 'alarm');
       if (event.kind === 'level') celebrate(event);
       else if (event.kind === 'fair') toast(event.text, 'good', () => renderer.centerOn(event.x, event.y));
       else if (event.kind === 'goal') toast(`🌿 ${event.text}`, 'good', showEco);

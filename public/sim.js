@@ -16,9 +16,11 @@
     MARKET: 29, CINEMA: 30, THEATER: 31, MUSEUM: 32, STADIUM: 33, FUNPARK: 34, TVTOWER: 35,
     BIKE: 36, ECHARGE: 37, SUBSTATION: 38, TUBE: 39, OFFSHORE: 40, HYDRO: 41, GEOTHERMAL: 42,
     BIOGAS: 43, STORAGE: 44, SEWAGE: 45, RECYCLING: 46, WTE: 47, PLANT: 48, CAMPUS: 49,
-    HYDROGEN: 50, VFARM: 51, FAIRGROUND: 52, CONGRESS: 53, HOTEL: 54, TECHPARK: 55, DATACENTER: 56, CONCERTHALL: 57
+    HYDROGEN: 50, VFARM: 51, FAIRGROUND: 52, CONGRESS: 53, HOTEL: 54, TECHPARK: 55, DATACENTER: 56, CONCERTHALL: 57,
+    FUTUREHUB: 58
   };
-  const LAST_TYPE = T.CONCERTHALL;
+  const LAST_TYPE = T.FUTUREHUB;
+  const LAST_TYPE_V7 = T.CONCERTHALL;
   const LAST_TYPE_V6 = T.VFARM;
   const LAST_TYPE_V2 = T.TVTOWER;
 
@@ -239,6 +241,9 @@
     [T.DATACENTER]: { name: 'Rechenzentrum', cat: 'business', rank: 4, size: 2, cost: 9000, upkeep: 90, use: 120,
       revenue: 220, heat: 2500, heatRadius: 8, noise: [0.04, 3], trips: 20,
       desc: 'Einnahmen bei hohem Strombedarf. Die Abwärme heizt Wohnungen im Umkreis: weniger CO₂.' },
+    [T.FUTUREHUB]: { name: 'Zukunftszentrum', cat: 'business', rank: 7, size: 2, cost: 25000, upkeep: 150, use: 30,
+      future: 8, trips: 80, needsRoad: true,
+      desc: 'Rundherum entsteht ein Zukunftsquartier: Dort dürfen Zonen mit viel Ökostrom auf Stufe 6 wachsen.' },
 
     [T.RUBBLE]: { name: 'Trümmer', cost: 0, upkeep: 0 }
   };
@@ -352,17 +357,22 @@
   const BRIDGE_COST = 50;
   const RAIL_BRIDGE_COST = 80;
   const CLEAR_COST = 5;
-  const MAX_LEVEL = 5;
+  const MAX_LEVEL = 6;
+  // Die oberste Stufe gibt es nur im Zukunftsquartier und nur mit viel Ökostrom
+  const FUTURE_LEVEL = 6;
+  const FUTURE_RENEWABLE = 0.8;
   const BUILD_MONTHS = 2;
   const ROAD_CAPACITY = 1600;
 
   // Einwohner bzw. Arbeitsplätze je Ausbaustufe
-  const RES_POP = [0, 8, 16, 28, 45, 72];
-  const COM_JOBS = [0, 5, 9, 17, 27, 42];
-  const IND_JOBS = [0, 7, 12, 20, 30, 36];
+  const RES_POP = [0, 8, 16, 28, 45, 72, 110];
+  const COM_JOBS = [0, 5, 9, 17, 27, 42, 64];
+  const IND_JOBS = [0, 7, 12, 20, 30, 36, 48];
 
   // Stadtstufe, ab der eine Zone so hoch wachsen darf
-  const LEVEL_RANK = [1, 1, 1, 2, 3, 4];
+  const LEVEL_RANK = [1, 1, 1, 2, 3, 4, 7];
+  // Passivhäuser: So viel weniger Heiz-CO₂ verursacht ein Mensch im Zukunftsquartier (sonst 0,04)
+  const FUTURE_HEAT_SAVING = 0.025;
 
   // Stufe 1 ist die Siedlung ganz am Anfang; jede weitere wird ab `pop` Einwohnern erreicht
   const MILESTONES = [
@@ -371,8 +381,12 @@
     { pop: 2000, name: 'Stadt', bonus: 5000 },
     { pop: 5000, name: 'Großstadt', bonus: 9000 },
     { pop: 12000, name: 'Metropole', bonus: 18000 },
-    { pop: 25000, name: 'Weltstadt', bonus: 40000 }
+    { pop: 25000, name: 'Weltstadt', bonus: 40000 },
+    { pop: 45000, name: 'Megastadt', bonus: 70000 },
+    { pop: 65000, name: 'Zukunftsmetropole', bonus: 120000 }
   ];
+  // So viele Stadtstufen gab es bis Format 7
+  const MILESTONES_V7 = 6;
   const RANK_NAMES = ['Siedlung', ...MILESTONES.map((m) => m.name)];
 
   const isZone = (t) => t === T.RES || t === T.COM || t === T.IND;
@@ -489,6 +503,7 @@
       'work',          // Monate, die noch gebaut wird
       // abgeleitete Werte
       'powered', 'access', 'police', 'fire', 'school', 'hospital', 'active',
+      'future',        // liegt das Feld in einem Zukunftsquartier?
       'line',          // Nummer der U-Bahn-Linie unter dem Feld
       'tier'           // Ausbaustufe der Großanlage
     ]) out[key] = new Uint8Array(count);
@@ -998,7 +1013,10 @@
 
   function powerUse(s, i) {
     const type = s.type[i];
-    if (isZone(type)) return (1 + s.level[i]) * zoneFactor(s) * (hasPolicy(s, 'solar') ? 1 - ROOF_SHARE : 1);
+    if (isZone(type)) {
+      // Auf Stufe 6 liefern die Häuser selbst Strom: mehr Menschen ohne mehr Bedarf
+      return (1 + Math.min(s.level[i], FUTURE_LEVEL - 1)) * zoneFactor(s) * (hasPolicy(s, 'solar') ? 1 - ROOF_SHARE : 1);
+    }
     return s.part[i] ? 0 : (BUILDINGS[type] && defOf(s, i).use) || 0;
   }
 
@@ -1266,7 +1284,7 @@
     const modes = {};
     for (const mode of ['bus', 'rail', 'bike', 'subway']) modes[mode] = new Float32Array(len);
     const avenue = new Uint8Array(len);
-    for (const key of ['access', 'police', 'fire', 'school', 'hospital', 'active']) s[key].fill(0);
+    for (const key of ['access', 'police', 'fire', 'school', 'hospital', 'active', 'future']) s[key].fill(0);
     for (const key of ['pollution', 'leisure', 'traffic', 'congestion', 'transit', 'charging', 'warmed']) s[key].fill(0);
     const heated = new Uint8Array(len);
     let warmed = 0;
@@ -1371,9 +1389,9 @@
         forRadius(s, x, y, 3, (j) => { density[j] += level; });
         const traffic = type === T.RES ? RES_POP[level] : type === T.COM ? COM_JOBS[level] * 1.5 : IND_JOBS[level];
         forRadius(s, x, y, 4, (j) => { trips[j] += traffic; });
-        // Hightech-Industrie (Stufe 5) ist fast sauber
+        // Hightech-Industrie (ab Stufe 5) ist fast sauber
         if (type === T.IND) {
-          const dirt = (level === 5 ? 0.012 : 0.04 * level) * industryAir;
+          const dirt = (level >= FUTURE_LEVEL ? 0.006 : level === 5 ? 0.012 : 0.04 * level) * industryAir;
           forRadius(s, x, y, 4, (j, d) => { s.pollution[j] += dirt * (1 - d / 5); });
         }
         continue;
@@ -1427,6 +1445,7 @@
       }
       if (type === T.PARK) spread([0.04, 4], (j, strength, falloff) => { s.pollution[j] -= strength * falloff; });
       if (type === T.CITYPARK) spread([0.12, 5], (j, strength, falloff) => { s.pollution[j] -= strength * falloff; });
+      if (b.future) forRadius(s, cx, cy, b.future + half, (j) => { s.future[j] = 1; });
       if (b.cover) {
         const cover = s[b.cover];
         // Ein knapper oder üppiger Etat verkleinert oder vergrößert die Reichweite
@@ -1519,7 +1538,7 @@
   }
 
   function countCity(s) {
-    let pop = 0, comJobs = 0, indJobs = 0, zones = 0, dark = 0, noRoad = 0;
+    let pop = 0, comJobs = 0, indJobs = 0, zones = 0, dark = 0, noRoad = 0, futurePop = 0;
     const sum = { homes: 0, pollution: 0, crime: 0, school: 0, hospital: 0, value: 0, leisure: 0, jam: 0, transit: 0 };
     for (let i = 0; i < s.type.length; i++) {
       const type = s.type[i], level = s.level[i];
@@ -1530,6 +1549,7 @@
       }
       if (type === T.RES) {
         pop += RES_POP[level];
+        if (level >= FUTURE_LEVEL) futurePop += RES_POP[level];
         if (level) {
           sum.homes++;
           sum.pollution += s.pollution[i];
@@ -1546,7 +1566,7 @@
     }
     const avg = (key, fallback = 0) => (sum.homes ? sum[key] / sum.homes : fallback);
     const st = s.stats;
-    Object.assign(st, { pop, comJobs, indJobs, zones, dark, noRoad });
+    Object.assign(st, { pop, comJobs, indJobs, zones, dark, noRoad, futurePop });
     st.avgPollution = avg('pollution');
     st.avgCrime = avg('crime');
     st.schoolShare = avg('school');
@@ -1605,12 +1625,20 @@
     return points * (0.5 + s.stats.eco.score / 100);
   }
 
+  // Arbeitsplätze in der Hightech-Industrie (ab Stufe 5)
+  function hightechJobs(s) {
+    let jobs = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      if (s.type[i] === T.IND && s.level[i] >= FUTURE_LEVEL - 1) jobs += IND_JOBS[s.level[i]];
+    }
+    return jobs;
+  }
+
   // Waren und Gäste: was die Verträge einbringen und welche Nachfrage sie schaffen
   function computeTrade(s) {
     const st = s.stats;
     st.attraction = attractionOf(s);
-    let hightech = 0;
-    for (let i = 0; i < s.type.length; i++) if (s.type[i] === T.IND && s.level[i] === MAX_LEVEL) hightech += IND_JOBS[MAX_LEVEL];
+    const hightech = hightechJobs(s);
     let goods = st.indJobs, extraCom = 0, extraInd = 0;
     st.exported = 0;
     st.visitors = { land: 0, sea: 0, air: 0 };
@@ -1729,10 +1757,7 @@
       s.earned[a] = s.guests[a] * GUEST_VALUE.bed;
     }
     const parks = open.get(T.TECHPARK);
-    let hightech = 0;
-    if (parks.length) {
-      for (let i = 0; i < s.type.length; i++) if (s.type[i] === T.IND && s.level[i] === MAX_LEVEL) hightech += IND_JOBS[MAX_LEVEL];
-    }
+    const hightech = parks.length ? hightechJobs(s) : 0;
     parks.forEach((a, k) => {
       const [rate, cap] = defOf(s, a).royalty;
       s.earned[a] = Math.min(cap, hightech * rate) / (k + 1);
@@ -1776,7 +1801,7 @@
       else if (type === T.PARK) parks += 0.6;
       else if (type === T.CITYPARK) parks += 0.6;
       else if (type === T.PLAYGROUND || type === T.ZOO) parks += 0.25;
-      else if (type === T.IND) industry += IND_JOBS[level] * (level === 5 ? 0.02 : 0.09);
+      else if (type === T.IND) industry += IND_JOBS[level] * (level >= FUTURE_LEVEL ? 0.008 : level === 5 ? 0.02 : 0.09);
       else if (type === T.AIRPORT && !s.part[i] && s.active[i]) special += 120;
       else if (type === T.HARBOR && !s.part[i] && s.active[i]) special += 40;
       if (isZone(type) && level && hasPolicy(s, 'green')) greens += 0.12;
@@ -1784,8 +1809,8 @@
     const sources = {
       power: st.powerDirt * 0.5,
       // Wärmepumpen und E-Autos sind umso klimafreundlicher, je sauberer der Strom ist
-      heating: (st.pop * 0.04 + (st.comJobs + st.indJobs) * 0.02) * (hasPolicy(s, 'heat') ? 0.55 - 0.4 * st.renewable : 1) *
-        (1 - 0.6 * (st.heatedShare || 0)),
+      heating: (st.pop * 0.04 - st.futurePop * FUTURE_HEAT_SAVING + (st.comJobs + st.indJobs) * 0.02) *
+        (hasPolicy(s, 'heat') ? 0.55 - 0.4 * st.renewable : 1) * (1 - 0.6 * (st.heatedShare || 0)),
       traffic: st.carTrips * 0.03 * (hasPolicy(s, 'emobil') ? 0.6 - 0.4 * st.renewable : 1),
       industry: industry * st.industryFactor + special
     };
@@ -1832,20 +1857,26 @@
       need(s.sandbox || rank(s) >= LEVEL_RANK[next], `Stadtstufe „${RANK_NAMES[LEVEL_RANK[next] - 1]}“`);
     }
     if (type === T.RES) {
-      if (next >= 2) minValue([0, 0, 0.34, 0.39, 0.46, 0.56][next]);
+      if (next >= 2) minValue([0, 0, 0.34, 0.39, 0.46, 0.56, 0.62][next]);
       if (next >= 4) {
         need(s.school[i], 'Schule in Reichweite');
-        const wish = next === 4 ? 0.25 : 0.5;
+        const wish = next === 4 ? 0.25 : next === 5 ? 0.5 : 0.6;
         need(s.leisure[i] >= wish, `Freizeitangebot mindestens ${percent(wish)}`);
       }
       if (next >= 5) need(s.hospital[i], 'Krankenhaus in Reichweite');
+      if (next >= FUTURE_LEVEL) need(s.transit[i] > 0.1, 'Bushaltestelle oder Bahnhof in der Nähe');
     } else if (type === T.COM) {
-      if (next >= 2) minValue([0, 0, 0.32, 0.37, 0.43, 0.5][next]);
+      if (next >= 2) minValue([0, 0, 0.32, 0.37, 0.43, 0.5, 0.56][next]);
       if (next >= 4) need(s.police[i], 'Polizei in Reichweite');
       if (next >= 5) need(s.transit[i] > 0.1, 'Bushaltestelle oder Bahnhof in der Nähe');
     } else if (type === T.IND) {
       if (next >= 4) need(s.fire[i], 'Feuerwehr in Reichweite');
       if (next >= 5) need(s.stats.university, 'Eine Universität in der Stadt');
+    }
+    if (next >= FUTURE_LEVEL) {
+      need(s.future[i], 'Zukunftszentrum in Reichweite');
+      need(s.stats.renewable >= FUTURE_RENEWABLE - 1e-6,
+        `Mindestens ${percent(FUTURE_RENEWABLE)} Ökostrom in der Stadt (jetzt ${Math.floor(s.stats.renewable * 100 + 1e-6)} %)`);
     }
     return list;
   }
@@ -1870,7 +1901,7 @@
     updateDemand(s);
   }
 
-  const GROWTH = [0.22, 0.09, 0.06, 0.05, 0.04];
+  const GROWTH = [0.22, 0.09, 0.06, 0.05, 0.04, 0.035];
 
   function growZones(s) {
     const order = [];
@@ -2540,6 +2571,9 @@
     if (more && more.unlocked && st.pop > 2000 && freeShare(s) < 0.2) {
       return 'Das Bauland wird knapp: Unter „Land kaufen“ erweiterst du die Karte.';
     }
+    if (has(T.FUTUREHUB) && st.renewable < FUTURE_RENEWABLE - 1e-6) {
+      return `Das Zukunftsquartier wartet: Zonen erreichen Stufe 6 erst mit ${percent(FUTURE_RENEWABLE)} Ökostrom.`;
+    }
     if (st.business && st.business.bedShare < 0.7) {
       return 'Für Messe und Kongresse fehlen Hotelbetten: Baue ein Hotel oder baue eines aus.';
     }
@@ -2554,6 +2588,9 @@
     if (st.demandRes > 0.4) return 'Wohnraum ist gefragt.';
     if (st.demandInd > 0.4) return 'Die Industrie sucht Flächen.';
     if (st.demandCom > 0.4) return 'Geschäfte würden sich gern ansiedeln.';
+    if (rank(s) >= BUILDINGS[T.FUTUREHUB].rank && !has(T.FUTUREHUB) && st.renewable >= FUTURE_RENEWABLE - 1e-6) {
+      return 'Dein Ökostrom reicht für ein Zukunftsquartier: Baue ein Zukunftszentrum (Menü „Wirtschaft“).';
+    }
     return 'Alles läuft. Klicke mit „Ansehen“ auf ein Gebäude, um zu sehen, was ihm zum Wachsen fehlt.';
   }
 
@@ -2562,8 +2599,13 @@
   const ARRAYS_V2 = [...ARRAYS_V1, 'part', 'style', 'work'];
   const ARRAYS = [...ARRAYS_V2, 'tube'];
   const ARRAYS_V7 = [...ARRAYS, 'stage'];
-  // Format 7 nur, wenn die Stadt etwas davon nutzt: Sonst kann auch eine ältere, offene Seite den Stand lesen
-  const versionOf = (s) => (s.stage.some((v) => v) || s.type.some((t) => t > LAST_TYPE_V6) ? 7 : 6);
+  // Format 7 und 8 nur, wenn die Stadt etwas davon nutzt: Sonst kann auch eine ältere, offene Seite den Stand lesen
+  const versionOf = (s) => {
+    const future = s.milestone > MILESTONES_V7 || s.level.some((v) => v >= FUTURE_LEVEL) ||
+      s.type.some((t) => t > LAST_TYPE_V7);
+    if (future) return 8;
+    return s.stage.some((v) => v) || s.type.some((t) => t > LAST_TYPE_V6) ? 7 : 6;
+  };
 
   // Gleiche Werte hintereinander werden zusammengefasst ("0*500"), damit der Stand klein bleibt
   function pack(values) {
@@ -2655,17 +2697,20 @@
 
   function deserialize(json) {
     const d = JSON.parse(json);
-    if (!d || ![1, 2, 3, 4, 5, 6, 7].includes(d.version) || !sizesOf(d.version).includes(d.size)) {
+    if (!d || ![1, 2, 3, 4, 5, 6, 7, 8].includes(d.version) || !sizesOf(d.version).includes(d.size)) {
       throw new Error('Unbekannter Spielstand');
     }
     const s = create(d.seed, d.size);
     const old = d.version === 1;
     const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : d.version < 7 ? ARRAYS : ARRAYS_V7;
     // Spielstände kommen auch aus dem Netz: unbekannte Werte würden das Spiel abstürzen lassen
+    // Bis Format 7 gab es weniger Gebäudearten und keine sechste Zonenstufe
+    const lastType = old ? T.RUBBLE : d.version === 2 ? LAST_TYPE_V2 : d.version < 7 ? LAST_TYPE_V6
+      : d.version < 8 ? LAST_TYPE_V7 : LAST_TYPE;
+    const lastLevel = old ? 3 : d.version < 8 ? FUTURE_LEVEL - 1 : MAX_LEVEL;
     const limits = {
-      terrain: 2, type: old ? T.RUBBLE : d.version === 2 ? LAST_TYPE_V2 : d.version < 7 ? LAST_TYPE_V6 : LAST_TYPE,
-      level: old ? 3 : MAX_LEVEL, burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS, tube: 1,
-      stage: MAX_STAGE
+      terrain: 2, type: lastType, level: lastLevel, burning: 10, variant: 255, part: 63, style: 23, work: BUILD_MONTHS,
+      tube: 1, stage: MAX_STAGE
     };
     for (const key of arrays) unpack(d[key], s[key], limits[key]);
     checkFootprints(s);
@@ -2687,7 +2732,7 @@
     s.tax = clamp(Math.round(s.tax), 0, MAX_TAX);
     // Früher gab es nur einen Steuersatz: Er galt für alle drei
     s.taxCom = s.taxInd = s.tax;
-    s.milestone = clamp(Math.floor(s.milestone), 0, MILESTONES.length);
+    s.milestone = clamp(Math.floor(s.milestone), 0, d.version < 8 ? MILESTONES_V7 : MILESTONES.length);
     if (d.version >= 4) readLog(s, d.log);
     if (d.version >= 6) {
       readFiscal(s, d.fiscal);
@@ -2712,7 +2757,7 @@
 
   const Sim = {
     SIZE, TERRAIN, T, BUILDINGS, CATEGORIES, BULLDOZE, BULLDOZE_COST, BRIDGE_COST, MAX_LEVEL,
-    RES_POP, COM_JOBS, IND_JOBS, MILESTONES, RANK_NAMES, LEVEL_RANK,
+    RES_POP, COM_JOBS, IND_JOBS, MILESTONES, RANK_NAMES, LEVEL_RANK, FUTURE_LEVEL, FUTURE_RENEWABLE,
     UNTUBE, POLICIES, GOALS, ECO_PARTS, SUBWAY_SPACING, GRACE_MONTHS,
     isZone, isRoad, isRail, sizeOf, anchorOf, footprint, rank, unlocked, newAt, requirements,
     create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite,

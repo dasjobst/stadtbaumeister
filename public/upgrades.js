@@ -95,6 +95,19 @@
           stats: { upkeep: 520, use: 24, leisure: [0.4, 16], appeal: [0.44, 10], tickets: [0.02, 600], attraction: 70, trips: 150 }
         }
       ],
+      [T.FUTUREHUB]: [
+        { name: 'Zukunftszentrum', text: 'Ringsum entsteht ein Zukunftsquartier: Zonen dürfen auf Stufe 6 wachsen.' },
+        {
+          name: 'Klimaquartier-Zentrale', cost: 60000, rank: 8, needs: [{ renewable: 0.9 }],
+          text: 'Das Quartier reicht deutlich weiter und wertet die Gegend auf.',
+          stats: { upkeep: 260, use: 45, future: 12, appeal: [0.1, 8] }
+        },
+        {
+          name: 'Zukunftsforum', cost: 180000, rank: 9, needs: [{ eco: 75 }],
+          text: 'Das größte Zukunftsquartier. Fachleute aus aller Welt kommen, um es zu sehen.',
+          stats: { upkeep: 420, use: 60, future: 16, appeal: [0.18, 10], attraction: 40 }
+        }
+      ],
       [T.SCHOOL]: [
         { name: 'Schule', text: 'Bildung für höhere Wohnstufen.' },
         {

@@ -119,7 +119,7 @@
 
     // Größen für Gebäude mit n × n Feldern; `extra` ist die Höhe über dem Grundstück
     const HEIGHTS = { [T.STATION]: 124, [T.HOSPITAL]: 124, [T.HARBOR]: 124, [T.TVTOWER]: 245, [T.FUNPARK]: 120, [T.AIRPORT]: 120, [T.UNIVERSITY]: 120, [T.GAS]: 125,
-      [T.FAIRGROUND]: 200, [T.CONGRESS]: 130, [T.HOTEL]: 150, [T.TECHPARK]: 130, [T.CONCERTHALL]: 120, [T.STADIUM]: 150 };
+      [T.FAIRGROUND]: 200, [T.CONGRESS]: 130, [T.HOTEL]: 150, [T.TECHPARK]: 130, [T.CONCERTHALL]: 120, [T.STADIUM]: 150, [T.FUTUREHUB]: 180 };
     const groundSize = (n) => (n === 1 ? GROUND : { w: n * 64 + 16, h: n * 32 + 28, x: n * 32 + 8, y: n * 16 + 14 });
     function solidSize(what) {
       const n = what.size || 1;
@@ -266,9 +266,11 @@
           return sprite(`b${level}.${variant & 3}`, { kind: 'site', level, size: 1, variant: variant & 3 }, night);
         }
         const look = ArtZones.resolve(type, level, s.style[i]);
-        // Förderprogramme sieht man auf den Dächern – nach und nach, nicht auf allen
-        const solar = Sim.hasPolicy(s, 'solar') && s.variant[i] % 5 !== 0;
-        const greenRoof = Sim.hasPolicy(s, 'green') && s.variant[i] % 4 !== 1;
+        // Förderprogramme sieht man auf den Dächern – nach und nach, nicht auf allen.
+        // Häuser im Zukunftsquartier haben Dachgärten und Solarflächen schon dabei
+        const retrofit = level < Sim.FUTURE_LEVEL;
+        const solar = retrofit && Sim.hasPolicy(s, 'solar') && s.variant[i] % 5 !== 0;
+        const greenRoof = retrofit && Sim.hasPolicy(s, 'green') && s.variant[i] % 4 !== 1;
         return sprite(`z${type}.${level}.${look.design}.${look.color}.${powered ? 1 : 0}.${solar ? 1 : 0}${greenRoof ? 1 : 0}`,
           { kind: 'zone', type, level, design: look.design, variant: look.color, powered, solar, greenRoof }, night);
       }

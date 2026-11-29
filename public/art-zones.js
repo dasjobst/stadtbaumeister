@@ -1,6 +1,6 @@
 /* Stadtbaumeister – die Bauarten der Wohn-, Gewerbe- und Industriegebäude
  *
- * Je Zone gibt es 5 Ausbaustufen mit jeweils 4 Entwürfen. `rich` sagt, in welcher
+ * Je Zone gibt es hier 5 Ausbaustufen mit jeweils 4 Entwürfen (Stufe 6 steht in art-future.js). `rich` sagt, in welcher
  * Wohlstandslage (0 einfach, 1 mittel, 2 gehoben) ein Entwurf vorkommt.
  */
 (function (root) {

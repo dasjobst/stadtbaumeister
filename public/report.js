@@ -97,6 +97,22 @@
     }
   }
 
+  // Wie weit ist das Quartier rund um ein Zukunftszentrum?
+  function quarterRows(s, a, add) {
+    const def = Sim.defOf(s, a), n = s.size, half = (Sim.sizeOf(s.type[a]) - 1) / 2;
+    const cx = (a % n) + half, cy = Math.floor(a / n) + half, reach = def.future + half;
+    let zones = 0, top = 0;
+    for (let i = 0; i < s.type.length; i++) {
+      if (!Sim.isZone(s.type[i]) || !s.level[i] || Math.hypot((i % n) - cx, Math.floor(i / n) - cy) > reach) continue;
+      zones++;
+      if (s.level[i] >= Sim.FUTURE_LEVEL) top++;
+    }
+    add('Reichweite', `${def.future} Felder`);
+    add('Gebäude auf Stufe 6', `${num(top)} von ${num(zones)} im Umkreis`);
+    // Abgerundet: 79,6 % dürfen nicht wie die nötigen 80 % aussehen
+    add('Ökostrom', `${Math.floor(s.stats.renewable * 100 + 1e-6)} % (nötig: ${percent(Sim.FUTURE_RENEWABLE)})`);
+  }
+
   function objectStats(s, a) {
     const type = s.type[a], b = Sim.defOf(s, a), active = s.active[a] === 1, st = s.stats;
     const rows = [];
@@ -104,6 +120,7 @@
     const entry = s.log.get(a);
     if (entry && entry.built >= 0) add('Gebaut', dateOf(entry.built));
     if (Sim.STAGES[type]) add('Ausbaustufe', `${s.stage[a] + 1} von ${Sim.STAGES[type].length}`);
+    if (b.future) quarterRows(s, a, add);
     const upkeep = Sim.upkeepOf(s, a);
     add('Unterhalt', `${upkeep.toLocaleString('de-DE', { maximumFractionDigits: 1 })} € im Monat`);
     const kind = Sim.metricKind(type);
@@ -218,7 +235,7 @@
       case 'wasteOut': return `Nimmt Müll ab, den deine Anlagen nicht schaffen: ${price} je Person. Zählt nicht als Recycling.`;
       case 'wasteIn': return `Deine freien Recyclinganlagen verdienen ${price} je Person.`;
       case 'goods': return `${price} je Arbeitsplatz in der Industrie. Die Industrie wächst stärker.`;
-      case 'hightech': return `Waren der Industriestufe 5: ${price} je Arbeitsplatz. Die Industrie wächst stärker.`;
+      case 'hightech': return `Waren der Industrie ab Stufe 5: ${price} je Arbeitsplatz. Die Industrie wächst stärker.`;
       default: return `Gäste besuchen deine Sehenswürdigkeiten: ${price} je Gast. Das Gewerbe wächst stärker. Ein guter Öko-Index lockt mehr an.`;
     }
   }
@@ -229,7 +246,7 @@
     wasteOut: 'Gerade fällt kein überschüssiger Müll an.',
     wasteIn: 'Keine freie Recyclingleistung.',
     goods: 'Keine Waren übrig: Baue mehr Industrie.',
-    hightech: 'Noch keine Industrie der Stufe 5.',
+    hightech: 'Noch keine Industrie ab Stufe 5.',
     visitors: 'Noch keine Sehenswürdigkeiten, etwa Zoo, Museum, Theater oder Stadtpark.'
   };
 
