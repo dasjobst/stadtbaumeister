@@ -49,6 +49,11 @@
       cam.y = (x + y + 1) * HH;
     }
 
+    // Rücken alle Felder um `d` in beide Richtungen, bleibt der Blick so auf derselben Stelle
+    function shiftTiles(d) {
+      cam.y += 2 * d * HH;
+    }
+
     /* ---------- Bildbausteine: Unbewegtes wird nur einmal gezeichnet ---------- */
     // Alle Bausteine liegen zusammen auf wenigen großen Seiten. So kann die Grafikkarte
     // Tausende davon in einem Durchgang zeichnen, statt ständig das Bild zu wechseln.
@@ -1159,6 +1164,20 @@
           cell.ok ? '#ffffff' : '#ff3c28');
       }
 
+      // Wohnhäuser der Menschen: ein Schild mit Namen
+      for (const pin of view.pins || []) {
+        const cx = (pin.x - pin.y) * HW, cy = (pin.x + pin.y + 1) * HH;
+        const k = 1 / Math.max(0.55, cam.zoom);
+        ctx.strokeStyle = 'rgba(20,28,38,.85)';
+        ctx.lineWidth = 2 * k;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy - 46 * k);
+        ctx.stroke();
+        tag(cx, cy - 54 * k, pin.text, k, 'rgba(224,168,46,.96)', '#231a06');
+      }
+      ctx.lineWidth = 1;
+
       for (const marker of view.markers) {
         const cx = (marker.x - marker.y) * HW, cy = (marker.x + marker.y + 1) * HH;
         const pulse = 1.3 + Math.sin(time / 160) * 0.35;
@@ -1216,7 +1235,7 @@
 
     const memory = () => ({ sprites: sprites.size, pages: pages.length, used: shelf.page + 1, scale: spriteScale });
 
-    return { cam, resize, draw, drawMinimap, minimapToWorld, tileAt, toWorld, toScreen, centerOn, memory };
+    return { cam, resize, draw, drawMinimap, minimapToWorld, tileAt, toWorld, toScreen, centerOn, shiftTiles, memory };
   }
 
   root.Renderer = { create: createRenderer };

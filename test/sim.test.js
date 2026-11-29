@@ -800,6 +800,19 @@ test('Auch mit vollem Gebäudeverlauf passt der Spielstand in den Online-Speiche
   for (let a = 1; s.log.size < 400; a += 2) {
     s.log.set(a, { type: T.WIND, built: 12000, values: new Array(24).fill(99999) });
   }
+  // Alle Gespräche, Berichte, Anweisungen und die Chronik der Nachbarstädte bis zum Anschlag
+  const { LIMITS } = require('../public/personas.js');
+  const long = (n) => '„Ä'.repeat(n / 2);
+  const chat = () => Array.from({ length: LIMITS.chat }, () => [1, 99999, long(LIMITS.chatText)]);
+  for (const person of s.people.list) {
+    person.chat = chat();
+    person.prefs.notes = new Array(LIMITS.notes).fill(long(LIMITS.noteText));
+    person.prefs.nick = long(LIMITS.nick);
+    person.seen = [6, 20, 999999, 'pollution'];
+  }
+  s.people.mayors = s.people.mayors.map(chat);
+  s.people.feed = Array.from({ length: LIMITS.feed }, (_, k) => [k + 1, 99999, 9, 'arrival', long(LIMITS.feedText)]);
+  s.ties.log = new Array(30).fill([99999, 3, long(160)]);
   const text = Sim.serialize(s);
   const limit = Number(/const MAX_SAVE = ([\d_]+)/.exec(
     fs.readFileSync(path.join(__dirname, '..', 'netlify', 'functions', 'city.mts'), 'utf8'))[1].replace(/_/g, ''));
@@ -869,6 +882,21 @@ test('Gekauftes Land: Die Karte wächst, die Stadt bleibt Feld für Feld erhalte
   assert.deepStrictEqual([...s.log], old.log.map(([a, entry]) => [moved(a, 56), entry]));
   for (let k = 0; k < 12; k++) Sim.tick(s);
   assert.ok(s.stats.pop >= old.pop * 0.97);
+});
+
+test('Jede Lage behält beim Landkauf ihre Nummer, und kein Feld teilt sie mit einem anderen', () => {
+  const s = Sim.create(5);
+  s.sandbox = true;
+  s.money = 1e6;
+  let places = Array.from({ length: s.type.length }, (_, i) => Sim.placeOf(s, i));
+  assert.ok(places.every((place, i) => place === i), 'auf der ersten Karte ist es der Index');
+  while (Sim.landOffer(s)) {
+    const old = s.size;
+    Sim.buyLand(s);
+    places.forEach((place, i) => assert.strictEqual(Sim.placeOf(s, moved(i, old)), place));
+    places = Array.from({ length: s.type.length }, (_, i) => Sim.placeOf(s, i));
+    assert.strictEqual(new Set(places).size, places.length, `bei Größe ${s.size}`);
+  }
 });
 
 test('Land gibt es zweimal, ab Stadt bzw. Großstadt, und nur gegen Geld', () => {
@@ -958,22 +986,212 @@ test('Fluss und Seen am Rand laufen im neuen Land weiter, Häfen behalten den Se
   }
 });
 
-test('Vergrößerte Karten werden im neuen Format gespeichert, alle anderen wie bisher', () => {
+test('Vergrößerte Karten lassen sich speichern und laufen nach dem Laden genauso weiter', () => {
   const s = fixture(3);
   s.sandbox = true;
   s.money = 1e6;
-  assert.strictEqual(JSON.parse(Sim.serialize(s)).version, 4);
   Sim.buyLand(s);
   const text = Sim.serialize(s);
-  assert.strictEqual(JSON.parse(text).version, 5);
+  assert.strictEqual(JSON.parse(text).version, 6);
   const copy = Sim.deserialize(text);
   assert.strictEqual(copy.size, 68);
   assert.strictEqual(Sim.serialize(copy), text);
   for (let k = 0; k < 24; k++) { Sim.tick(s); Sim.tick(copy); }
   assert.strictEqual(Sim.serialize(copy), Sim.serialize(s));
-  for (const change of [{ size: 56 }, { size: 70 }, { size: 92 }, { version: 4 }, { size: 4096 }]) {
+  for (const change of [{ size: 56 }, { size: 70 }, { size: 92 }, { version: 4 }, { version: 7 }, { size: 4096 }]) {
     assert.throws(() => Sim.deserialize(JSON.stringify({ ...JSON.parse(text), ...change })), /Unbekannt|beschädigt/,
       JSON.stringify(change));
+  }
+});
+
+/* ---------- Steuern und Förderungen ---------- */
+const budgetOf = (s) => Sim.computeBudget(s);
+
+test('Wohn-, Gewerbe- und Industriesteuer wirken einzeln auf Einnahmen und Nachfrage', () => {
+  const s = fixture(3);
+  const before = { ...budgetOf(s), res: s.stats.demandRes, com: s.stats.demandCom, ind: s.stats.demandInd, happy: s.stats.happiness };
+  assert.ok(s.stats.comJobs > 0 && s.stats.indJobs > 0);
+  assert.ok(Sim.setTax(s, 'ind', 14));
+  assert.deepStrictEqual([s.tax, s.taxCom, s.taxInd], [9, 9, 14]);
+  assert.ok(budgetOf(s).income > before.income);
+  assert.ok(s.stats.demandInd < before.ind || before.ind === -1);
+  assert.strictEqual(s.stats.demandRes, before.res);
+  assert.strictEqual(s.stats.demandCom, before.com);
+  assert.strictEqual(s.stats.happiness, before.happy, 'nur die Wohnsteuer drückt die Stimmung');
+  Sim.setTax(s, 'all', 25);
+  assert.deepStrictEqual([s.tax, s.taxCom, s.taxInd], [20, 20, 20]);
+  assert.ok(s.stats.happiness < before.happy);
+  assert.strictEqual(Sim.setTax(s, 'kirche', 5), false);
+});
+
+test('Förderungen kosten je Stufe Geld und wirken auf Nachfrage, Stimmung und Kriminalität', () => {
+  const s = fixture(3);
+  s.sandbox = true;
+  Sim.recompute(s);
+  const before = { upkeep: budgetOf(s).upkeep, res: s.stats.demandRes, happy: s.moodSum, crime: s.stats.avgCrime };
+  const mood = () => s.stats.moods.reduce((sum, m) => sum + m.points, 0);
+  const startMood = mood();
+  assert.ok(Sim.setSubsidy(s, 'housing', 2));
+  const one = budgetOf(s);
+  assert.ok(one.subsidies > 0 && one.upkeep > before.upkeep);
+  assert.ok(s.stats.demandRes > before.res || before.res === 1);
+  Sim.setSubsidy(s, 'culture', 3);
+  assert.ok(Math.abs(mood() - startMood - 6) < 1e-9);
+  const crime = s.stats.avgCrime;
+  Sim.setSubsidy(s, 'social', 3);
+  assert.ok(crime === 0 || s.stats.avgCrime < crime);
+  for (const id of ['housing', 'culture', 'social']) assert.ok(Sim.setSubsidy(s, id, 0));
+  assert.strictEqual(budgetOf(s).subsidies, 0);
+  assert.strictEqual(Sim.setSubsidy(s, 'culture', 4), false);
+});
+
+test('Förderungen gibt es erst ab dem Dorf, abschalten geht immer', () => {
+  const s = Sim.create(5);
+  assert.strictEqual(Sim.setSubsidy(s, 'culture', 1), false);
+  s.subsidies[3] = 2;
+  assert.ok(Sim.setSubsidy(s, 'culture', 0));
+});
+
+test('Der Etat eines Dienstes ändert Unterhalt und Reichweite', () => {
+  const s = meadow();
+  for (let x = 10; x <= 40; x++) put(s, x, 30, T.ROAD);
+  put(s, 10, 28, T.GAS);
+  put(s, 25, 28, T.SCHOOL);
+  s.work.fill(0);
+  Sim.recompute(s);
+  const covered = () => s.school.reduce((sum, v) => sum + v, 0);
+  const full = { area: covered(), upkeep: budgetOf(s).upkeep };
+  assert.ok(full.area > 0);
+  assert.ok(Sim.setService(s, 'school', 50));
+  assert.ok(covered() < full.area && budgetOf(s).upkeep < full.upkeep);
+  Sim.setService(s, 'school', 150);
+  assert.ok(covered() > full.area && budgetOf(s).upkeep > full.upkeep);
+  Sim.setService(s, 'school', 100);
+  assert.deepStrictEqual({ area: covered(), upkeep: budgetOf(s).upkeep }, full);
+  assert.strictEqual(Sim.setService(s, 'school', 60), false);
+});
+
+test('Steuern, Förderungen und Etats bleiben gespeichert; alte Stände übernehmen den einen Steuersatz', () => {
+  const s = fixture(3);
+  s.sandbox = true;
+  Sim.setTax(s, 'res', 7);
+  Sim.setTax(s, 'com', 11);
+  Sim.setSubsidy(s, 'social', 2);
+  Sim.setService(s, 'fire', 125);
+  const copy = Sim.deserialize(Sim.serialize(s));
+  assert.deepStrictEqual([copy.tax, copy.taxCom, copy.taxInd, copy.subsidies, copy.services],
+    [7, 11, 9, [0, 0, 0, 0, 2], [100, 125, 100, 100]]);
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'stadt-v3.json'), 'utf8'));
+  const loaded = Sim.deserialize(JSON.stringify({ ...old, tax: 13 }));
+  assert.deepStrictEqual([loaded.tax, loaded.taxCom, loaded.taxInd], [13, 13, 13]);
+  for (const bad of [{ com: 21, ind: 9, subsidies: [], services: [] }, { com: 9, ind: 9, subsidies: [4], services: [] },
+    { com: 9, ind: 9, subsidies: [], services: [60] }, null]) {
+    assert.throws(() => Sim.deserialize(JSON.stringify({ ...JSON.parse(Sim.serialize(s)), fiscal: bad })), /beschädigt/,
+      JSON.stringify(bad));
+  }
+});
+
+/* ---------- Nachbarschaft ---------- */
+const { Relations } = Sim;
+
+test('Vertrauen wächst durch Anschluss und Verträge und prägt jede Beziehung anders', () => {
+  const s = tradeTown(T.IND);
+  roadTo(s, 'metro');
+  railTo(s, 'metro');
+  put(s, 20, 31, T.STATION);
+  s.work.fill(0);
+  Sim.recompute(s);
+  assert.ok(Sim.setDeal(s, 'goodsMetro', true));
+  const start = Relations.tieOf(s, 'metro').trust;
+  const other = Relations.tieOf(s, 'resort').trust;
+  const news = [];
+  for (let k = 0; k < 72; k++) news.push(...Sim.tick(s).filter((e) => e.kind === 'diplomacy'));
+  const tie = Relations.tieOf(s, 'metro');
+  assert.ok(tie.trust > start + 25, `Vertrauen ${tie.trust}`);
+  assert.ok(Relations.tieOf(s, 'resort').trust <= other + 0.001, 'ohne Verbindung kein Zuwachs');
+  assert.ok(news.some((e) => e.partner === 'metro' && e.type === 'level' && e.up));
+  assert.match(Relations.character(s, 'metro').name, /Wirtschaft|Verkehr/);
+  assert.ok(Relations.character(s, 'metro').change.length > 10);
+  assert.match(Relations.character(s, 'resort').name, /ohne eigene Prägung/);
+});
+
+test('Die Nachbarschaft verbraucht keinen Spielzufall', () => {
+  const a = tradeTown(T.IND), b = tradeTown(T.IND);
+  b.ties.cities.forEach((t) => { t.trust = 80; });
+  for (let k = 0; k < 40; k++) { Sim.tick(a); Sim.tick(b); }
+  assert.strictEqual(a.rng, b.rng);
+  assert.strictEqual(a.money, b.money);
+});
+
+test('Gemeinsame Vorhaben brauchen Vertrauen und Geld und wirken nur mit Verbindung', () => {
+  const s = tradeTown(T.IND);
+  roadTo(s, 'metro');
+  Sim.setDeal(s, 'goodsMetro', true);
+  s.money = 1e6;
+  assert.match(Sim.startProject(s, 'resort', 'trails').reason, /Straße oder ein Gleis/);
+  assert.match(Sim.startProject(s, 'metro', 'fair').reason, /Vertrauen 70/);
+  Relations.tieOf(s, 'metro').trust = 95;
+  const offer = Sim.Region.OFFERS.find((o) => o.id === 'goodsMetro');
+  const price = Sim.priceOf(s, offer);
+  s.money = 100;
+  assert.match(Sim.startProject(s, 'metro', 'fair').reason, /Geld/);
+  s.money = 1e6;
+  assert.ok(Sim.startProject(s, 'metro', 'fair').ok);
+  assert.strictEqual(s.money, 1e6 - 15000);
+  assert.ok(Math.abs(Sim.priceOf(s, offer) - price * 1.2) < 1e-9);
+  assert.match(Sim.startProject(s, 'metro', 'fair').reason, /Läuft schon/);
+  assert.ok(Sim.startProject(s, 'metro', 'pass').ok);
+  assert.strictEqual(s.stats.moods.find((m) => m.id === 'partners').points, 3);
+  // Ohne Verbindung ruht die Wirkung
+  for (let i = 0; i < s.type.length; i++) if (Sim.isRoad(s.type[i]) || Sim.isRail(s.type[i])) s.type[i] = T.NONE;
+  Sim.recompute(s);
+  assert.strictEqual(Sim.priceOf(s, offer), price);
+  assert.strictEqual(s.stats.moods.find((m) => m.id === 'partners').points, 0);
+});
+
+test('Anliegen, Delegationen und gekündigte Verträge verändern das Vertrauen', () => {
+  const s = tradeTown(T.IND);
+  roadTo(s, 'metro');
+  Sim.setDeal(s, 'goodsMetro', true);
+  s.money = 1e6;
+  const trust = () => Relations.tieOf(s, 'metro').trust;
+  let waited = 0;
+  while (!Relations.requestOf(s, 'metro') && waited++ < 200) { Relations.tieOf(s, 'metro').trust = 40; Sim.tick(s); }
+  const request = Relations.requestOf(s, 'metro');
+  assert.ok(request && request.cost > 0 && request.monthsLeft > 0, 'irgendwann kommt ein Anliegen');
+  let before = trust(), money = s.money;
+  assert.ok(Sim.answerRequest(s, 'metro', true).ok);
+  assert.ok(trust() > before && s.money === money - request.cost);
+  assert.strictEqual(Sim.answerRequest(s, 'metro', true).ok, false);
+  before = trust();
+  assert.ok(Sim.visit(s, 'metro').ok);
+  assert.ok(trust() > before);
+  assert.match(Sim.visit(s, 'metro').reason, /Monaten/);
+  assert.match(Sim.visit(s, 'resort').reason, /Verbindung/);
+  for (let k = 0; k < 8; k++) Sim.tick(s);
+  before = trust();
+  Sim.setDeal(s, 'goodsMetro', false);
+  assert.ok(Math.abs(before - trust() - 8) < 0.001);
+  assert.ok(Relations.logOf(s, 'metro').some((row) => /gekündigt/.test(row.text)));
+});
+
+test('Beziehungen bleiben gespeichert; kaputte Angaben werden abgelehnt', () => {
+  const s = tradeTown(T.IND);
+  roadTo(s, 'metro');
+  Sim.setDeal(s, 'goodsMetro', true);
+  s.money = 1e6;
+  Relations.tieOf(s, 'metro').trust = 91;
+  Sim.startProject(s, 'metro', 'pass');
+  for (let k = 0; k < 30; k++) Sim.tick(s);
+  const text = Sim.serialize(s);
+  const copy = Sim.deserialize(text);
+  assert.strictEqual(Sim.serialize(copy), text);
+  for (let k = 0; k < 24; k++) { Sim.tick(s); Sim.tick(copy); }
+  assert.strictEqual(Sim.serialize(copy), Sim.serialize(s));
+  const data = JSON.parse(text);
+  for (const bad of [null, { c: [], r: [], l: [] }, { ...data.ties, c: data.ties.c.map((row) => row.slice(1)) },
+    { ...data.ties, c: data.ties.c.map((row) => [999999, ...row.slice(1)]) }, { ...data.ties, l: [[1, 9, 'x']] }]) {
+    assert.throws(() => Sim.deserialize(JSON.stringify({ ...data, ties: bad })), /beschädigt/, JSON.stringify(bad).slice(0, 60));
   }
 });
 

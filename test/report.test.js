@@ -111,6 +111,21 @@ test('Eine leere Karte hat keine Stimmen, ein bewohntes Haus eine eigene', () =>
   assert.strictEqual(Report.homeVoice(s, s.type.indexOf(T.ROAD)), null);
 });
 
+test('Nach einem Landkauf wohnen in jedem Haus noch dieselben Leute', () => {
+  const s = load(3);
+  s.sandbox = true;
+  s.money = 1e6;
+  Sim.tick(s);
+  const homes = (city) => [...city.type.keys()].filter((i) => city.type[i] === T.RES && city.level[i] > 0);
+  const who = (i) => { const v = Report.homeVoice(s, i); return `${v.name}, ${v.age}`; };
+  const before = homes(s).map(who);
+  assert.ok(before.length > 10);
+  while (Sim.landOffer(s)) {
+    assert.ok(Sim.buyLand(s).ok);
+    assert.deepStrictEqual(homes(s).map(who), before, `bei Größe ${s.size}`);
+  }
+});
+
 test('Nach dem Zusammenlegen nennen Titel, Beschreibung und Rolle die neue Anlage', () => {
   const s = Sim.create(5);
   s.sandbox = true;

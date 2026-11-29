@@ -166,6 +166,77 @@ button:disabled { opacity: .5; cursor: default; }
 #info blockquote.mood-bad { border-left-color: #e4604c; }
 #info cite { display: block; margin-top: 2px; font-style: normal; font-size: 11px; color: #9fb0c0; }
 
+/* Steuern und Förderung */
+.setting { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 7px 9px; margin-bottom: 5px; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+.setting b { font-size: 13px; }
+.setting em { font-style: normal; font-size: 12px; color: #ffd166; text-align: right; }
+.setting input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: #e0a82e; }
+.setting small { grid-column: 1 / -1; font-size: 11px; color: #b8c6d2; }
+.setting .steps { grid-column: 1 / -1; display: flex; gap: 3px; }
+.setting .steps button { flex: 1; padding: 3px 2px; font-size: 11px; }
+.columns .hint { font-size: 11px; color: #9fb0c0; margin: 0 0 6px; }
+.budgetLine { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 1px 2px; }
+.budgetLine b { font-variant-numeric: tabular-nums; }
+.budgetLine b.minus { color: #ffb3a8; }
+.budgetLine.total { border-top: 1px solid rgba(255, 255, 255, .25); margin-top: 3px; padding-top: 4px; font-size: 14px; }
+#politics .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Gespräche */
+#tools .panelButton .badge { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #e4604c; color: #fff; font-size: 11px; font-weight: 700; font-style: normal; text-align: center; }
+.talkHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.avatar { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 13px; }
+button.news, button.personCard { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 8px 10px; }
+button.news { width: 100%; margin-bottom: 5px; border-left: 4px solid transparent; }
+button.news.unread { border-left-color: #e0a82e; }
+button.news.kind-alert { border-left-color: #e4604c; }
+.newsText, .cardText { display: block; min-width: 0; flex: 1; }
+.newsText b, .newsText span, .cardText b, .cardText span { display: block; }
+.newsText b { font-size: 12px; color: #9fb0c0; }
+.newsText span { font-size: 13px; }
+.allHomes { margin-bottom: 8px; }
+.cardsGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.cardText span { font-size: 12px; }
+.meta { color: #9fb0c0; font-size: 11px; }
+.cardText .meta { font-size: 11px; }
+.cardText .flag { color: #ffd166; }
+.cardText span.trust { height: 5px; margin: 4px 0; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.trust i { display: block; height: 100%; background: #45c06a; }
+.chatHead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.chatHead .cardText { flex: 1 1 220px; }
+.chatColumns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.chatMain { min-width: 0; }
+.chatLog { display: flex; flex-direction: column; gap: 6px; height: min(42vh, 380px); overflow-y: auto; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, .25); }
+.modal .chatLog .bubble { max-width: 85%; margin: 0; padding: 7px 11px; border-radius: 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble.them { align-self: flex-start; background: #2c3a4b; }
+.bubble.you { align-self: flex-end; background: #e0a82e; color: #1b1405; }
+.bubble.report { border-left: 3px solid #6bb6f0; }
+.bubble.pending { opacity: .6; }
+.modal .chatNotice { margin: 6px 0 0; font-size: 12px; color: #ffd166; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.chips button { font-size: 11px; padding: 3px 8px; border-radius: 12px; }
+.chatForm { display: flex; gap: 6px; }
+.chatForm input { flex: 1; }
+.keep { display: flex; gap: 7px; align-items: center; margin-top: 7px; font-size: 12px; color: #b8c6d2; cursor: pointer; }
+.aiSettings { margin-top: 10px; font-size: 12px; }
+.aiSettings summary, .mayorPanel summary { cursor: pointer; padding: 4px 0; }
+.aiSettings small, .mayorPanel small { display: block; margin: 3px 0; }
+.aiSettings form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.aiSettings input { flex: 1 1 180px; }
+.mayorPanel { font-size: 12px; }
+.modal .mayorPanel p { margin: 0 0 8px; }
+.mayorPanel > button { width: 100%; margin-bottom: 6px; }
+.request { padding: 8px; margin-bottom: 8px; border-radius: 8px; border: 1px solid #ffd166; }
+.request .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.project { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+.project.done { background: rgba(70, 170, 100, .18); }
+.project span { flex: 1 1 150px; }
+.project em { font-style: normal; font-size: 11px; color: #ffd166; }
+.orders { margin-top: 8px; }
+.order { display: flex; gap: 6px; align-items: center; justify-content: space-between; padding: 3px 4px 3px 8px; margin-top: 4px; border-radius: 6px; background: rgba(255, 255, 255, .06); }
+.order button { padding: 0 8px; }
+
+input[type="password"] { font: inherit; color: inherit; background: #121a24; border: 1px solid rgba(255, 255, 255, .2); border-radius: 6px; padding: 6px 10px; min-width: 0; }
+
 /* Auf mittleren Bildschirmen zeigt der Speicherknopf nur die Wolke, damit eine Zeile reicht */
 @media (max-width: 1440px) {
   #cloudLabel { display: none; }
@@ -382,7 +453,7 @@ input[type="text"] {
     overflow-x: auto;
   }
   #tools button { flex: none; }
-  /* Auf dem Handy stehen Handel und Stadtbericht vorne in der Leiste, Land kaufen hinten */
+  /* Auf dem Handy stehen Gespräche, Politik, Handel und Stadtbericht vorne in der Leiste, Land kaufen hinten */
   #tools .panelButton { order: -1; margin-top: 0; }
   #tools #landButton { order: 1; }
   #tools kbd, #tools .arrow { display: none; }
@@ -400,6 +471,10 @@ input[type="text"] {
   #toolText { grid-column: 1 / -1; }
   button.level { min-width: 0; }
   .columns { grid-template-columns: 1fr; }
+  .modal { padding: 6px; }
+  .modal .box { padding: 14px 12px; }
+  .chatColumns { grid-template-columns: 1fr; }
+  .chatLog { height: 36vh; }
   .ecoButton span { display: none; }
   .ecoButton { padding: 2px; }
   button.level small { display: none; }

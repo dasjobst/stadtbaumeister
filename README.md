@@ -83,6 +83,72 @@ Beschreibung, Statistik, Kartenbeschriftung und Einwohnerstimmen nennen die neue
   zusammensetzt, worüber wie viele Menschen klagen, und Aussagen aus einzelnen Häusern.
   Die Stimmen richten sich nach der Lage vor jedem Haus und wechseln alle 3 Monate.
 
+## Steuern und Förderung
+
+Unter **Steuern & Förderung** lässt sich alles einzeln einstellen; die Abrechnung daneben rechnet sofort mit.
+
+- **Wohn-, Gewerbe- und Industriesteuer** (0–20 %). Nur die Wohnsteuer drückt die Stimmung, die anderen
+  beiden bremsen die Ansiedlung. Der Regler oben verschiebt alle drei um denselben Betrag.
+- **Fünf Förderungen** in vier Stufen (ab Dorf): Wohnungsbau, Gewerbe, Industrie, Kultur & Vereine,
+  Familien & Soziales. Sie kosten je Stufe nach Stadtgröße.
+- **Etats** für Polizei, Feuerwehr, Schulen und Gesundheit (50–150 %): Sie ändern Unterhalt und Reichweite.
+
+## Gespräche: zehn Menschen
+
+Zehn Menschen mit eigener Biografie ziehen nach und nach in Häuser ein, die zu ihnen passen (am Wasser, nah
+an Industrie, an Haltestellen, am Stadtrand …). Unter **Gespräche → Berichte** erzählen sie laufend von ihrem
+Alltag, von Neubauten in ihrer Nähe, von Steueränderungen und davon, wie ihr Leben weitergeht. Wer sein Haus
+verliert, zieht um.
+
+**Anweisungen** schreibt man einfach in den Chat, etwa:
+
+- „Berichte vor allem über Verkehr und Umwelt.“
+- „Melde dich öfter“ / „seltener“ / „nicht mehr“
+- „Fass dich kurz.“ · „Nenn mich Chefin.“
+- „Sag Bescheid, wenn die Kasse unter 2000 fällt.“ (auch Zufriedenheit, Öko-Index, Einwohner, Strom,
+  Brände, Probleme bei der Person zu Hause)
+- „Vergiss alle Anweisungen.“
+
+Diese Anweisungen wirken auch ohne KI auf die Berichte und lassen sich einzeln löschen. Freie Wünsche
+(Haken **Als dauerhafte Anweisung merken**) befolgt nur der KI-Chat.
+
+## Nachbarstädte und ihre Rathäuser
+
+Jede Nachbarstadt hat eine Bürgermeisterin oder einen Bürgermeister mit eigener Art und eigenen Interessen.
+**Vertrauen** wächst durch Anschluss (die Bahn zählt mehr), laufende Verträge und das, was die Stadt schätzt;
+ohne Kontakt kühlt es ab, und wer einen eingespielten Vertrag kündigt, verliert Punkte. Dazu kommen
+**Anliegen**, **Delegationen** und ab Vertrauen 50, 70 und 90 je drei **gemeinsame Vorhaben**. Aus dem, was man
+zusammen tut, entsteht eine eigene **Ausprägung** (Wirtschaftsbündnis, Energiepartnerschaft,
+Klimapartnerschaft, Kulturaustausch, Verkehrsverbund), und die Nachbarstadt verändert sich entsprechend.
+Vorhaben wirken, solange eine Verbindung besteht.
+
+## Chat: einfach oder mit KI
+
+Ohne Einrichtung antwortet ein **einfacher Chat**: kostenlos, auch offline, aber er versteht nur bekannte
+Fragen und Anweisungen auf Deutsch. Für freie Gespräche kann die Netlify-Funktion `/api/chat` die KI
+**Claude Haiku 5.5** fragen. Abgerechnet wird über ein eigenes Anthropic-Konto. Berichte kosten nie etwas.
+
+Einrichten:
+
+1. In der [Claude Console](https://platform.claude.com/) einen API-Schlüssel anlegen und dort ein
+   **Ausgabenlimit** setzen.
+2. Bei Netlify im Projekt unter **Project configuration → Environment variables** zwei Variablen anlegen
+   (den Schlüssel als geheim markieren):
+   - `STADT_ANTHROPIC_KEY`: der API-Schlüssel
+   - `STADT_CHAT_CODE`: ein selbst gewählter, langer Zugangscode (mindestens 12 Zeichen)
+   - wahlweise `STADT_CHAT_DAILY_LIMIT`: Antworten je Tag (Vorgabe 200)
+3. Die Seite neu veröffentlichen, damit die Funktion die Variablen sieht.
+4. Im Spiel unter **Gespräche → eine Person → KI einrichten** den Zugangscode eintragen.
+
+Die Variablen heißen **bewusst nicht** `ANTHROPIC_API_KEY`: Diesen Namen füllt Netlify sonst selbst für sein
+AI Gateway und rechnet dann über Netlify-Credits ab. Die Funktion nutzt nur ihren eigenen Schlüssel und
+spricht nur mit `api.anthropic.com`. Ohne beide Variablen bleibt die KI aus.
+
+Mit KI gehen Nachricht, Gesprächsverlauf und die Beschreibung von Figur und Stadt an Anthropic. Die KI kann
+im Spiel nichts ändern. Der Zugangscode bleibt auf dem jeweiligen Gerät; Gespräche und Anweisungen sind Teil
+des Spielstands. Die Tageszählung ist bei gleichzeitigen Anfragen nicht ganz genau; verlässlich begrenzt
+das Ausgabenlimit bei Anthropic.
+
 ## Umwelt
 
 - **Öko-Index** (A–F) aus CO₂ je Einwohner, Ökostrom, Luft, Recycling, Wasser und Wegen ohne Auto.
@@ -124,8 +190,13 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | Datei | Inhalt |
 | --- | --- |
 | `public/region.js` | Großanlagen, Nachbarstädte und Handelsangebote |
+| `public/relations.js` | Rathäuser, Vertrauen, Vorhaben und Ausprägungen |
+| `public/personas.js` | die zehn Menschen: Biografien und was gespeichert wird |
 | `public/sim.js` | Spiellogik, läuft auch in Node |
 | `public/report.js` | Gebäudestatistik, Handelsübersicht, Stimmen der Einwohner |
+| `public/people.js` | Einzug, laufende Berichte, Beobachtungen |
+| `public/talk.js` | Anweisungen, einfacher Chat und Kontext für die KI |
+| `public/panels.js` | Fenster „Steuern & Förderung“ und „Gespräche“ |
 | `public/cloud.js` | Abgleich mit dem Online-Stand |
 | `public/art.js` | Zeichen-Bausteine, Straßen, Gleise, Natur, Baustellen |
 | `public/art-zones.js` | die 60 Bauarten der Zonengebäude |
@@ -137,6 +208,7 @@ auf einem anderen Gerät öffnet, baut dort weiter.
 | `public/vehicles.js` | Autos, Menschen, Züge, U-Bahnen, Schiffe, Flugzeuge |
 | `public/game.js` | Oberfläche und Eingaben |
 | `netlify/functions/city.mts` | `GET`/`PUT /api/city` mit Netlify Blobs |
+| `netlify/functions/chat.mts` | `POST /api/chat`: KI-Antworten, nur mit Zugangscode |
 
 ## Entwickeln
 
@@ -145,11 +217,14 @@ npm install
 npm test
 ```
 
-Vergrößerte Karten werden als Format 5 gespeichert, alle anderen weiterhin als Format 4.
+Gespeichert wird in Format 6; ältere Spielstände lassen sich weiter laden, neue aber nicht mehr mit einer
+älteren, noch offenen Seite.
 
-Getestet werden die Spielregeln (auch das Laden alter Spielstände), Statistiken und Stimmen sowie zwei
-Geräte gegen die echte Server-Funktion (Node 24). Die Typ-Nummern in `sim.js` und die Reihenfolge der
-Angebote in `region.js` stehen in Spielständen: nur hinten anfügen.
+Getestet werden die Spielregeln (auch das Laden alter Spielstände), Statistiken und Stimmen, die zehn
+Menschen mit ihren Chats sowie zwei Geräte und die KI-Funktion gegen die echten Server-Funktionen (Node 24,
+Anfragen an Anthropic werden abgefangen). Die Typ-Nummern in `sim.js` sowie die Reihenfolge der Listen in
+`region.js`, `relations.js`, `personas.js` und der Förderungen und Etats stehen in Spielständen: nur hinten
+anfügen.
 `public/index.html` lässt sich auch direkt öffnen, dann ohne Online-Speichern.
 
 Ein Push nach `main` veröffentlicht die Seite über Netlify.

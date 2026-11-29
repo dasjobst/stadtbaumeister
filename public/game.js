@@ -90,6 +90,8 @@
   // Im Untergrund schüttet der Abriss Tunnel zu, statt oben etwas abzureißen
   const activeTool = () => (tool.id === Sim.BULLDOZE && view.underground ? Sim.UNTUBE : tool.id);
   const vehicles = Vehicles.create();
+  let panels = null;       // Fenster für Politik und Gespräche
+  let homePins = null;     // gerade gezeigte Wohnhäuser: { people, until }
 
   const euro = (v) => `${Math.round(v).toLocaleString('de-DE')} €`;
   const inMap = (x, y) => x >= 0 && y >= 0 && x < state.size && y < state.size;
@@ -118,15 +120,24 @@
     }
   }
 
-  // Alles vergessen, was sich auf die bisherige Stadt bezog
-  function resetView() {
+  // Alles vergessen, was auf bestimmte Felder zeigt: andere Stadt oder Landkauf
+  function forgetTiles() {
     vehicles.reset();
-    freshCategories.clear();
     selected = null;
     marker = null;
+    homePins = null;
     drag = null;
     $('info').hidden = true;
   }
+
+  // Alles vergessen, was sich auf die bisherige Stadt bezog
+  function resetView() {
+    forgetTiles();
+    freshCategories.clear();
+    if (panels) panels.reset();
+  }
+
+
 
   function newCity() {
     state = Sim.create(Math.floor(Math.random() * 4294967295));
@@ -156,10 +167,11 @@
     $('balance').textContent = `${diff >= 0 ? '+' : ''}${euro(diff)} / Monat`;
     $('balance').className = diff < 0 ? 'bad' : diff > 0 ? 'good' : '';
     $('balance').title = `Steuern ${euro(budget.income - budget.tickets - budget.fares - budget.fees - budget.fund - budget.trade)} · ` +
+      `Förderungen ${euro(budget.subsidies)} · ` +
       `Handel ${euro(budget.trade)} · Einkauf ${euro(budget.imports)} · ` +
       `Eintritt ${euro(budget.tickets)} · Fahrgeld ${euro(budget.fares)} · Gebühren ${euro(budget.fees)} · ` +
       `Klimafonds ${euro(budget.fund)} · ` +
-      `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs - budget.imports)} · Verwaltung ${euro(budget.admin)} · ` +
+      `Unterhalt ${euro(budget.upkeep - budget.admin - budget.programs - budget.imports - budget.subsidies)} · Verwaltung ${euro(budget.admin)} · ` +
       `Umweltprogramme ${euro(budget.programs)}`;
     const rated = st.pop >= 100;
     $('ecoGrade').textContent = rated ? st.eco.grade : '–';
@@ -184,7 +196,10 @@
       bar.style.bottom = value >= 0 ? '50%' : `${50 - size}%`;
     }
     $('tax').value = state.tax;
-    $('taxValue').textContent = `${state.tax} %`;
+    const mixed = state.taxCom !== state.tax || state.taxInd !== state.tax;
+    $('taxValue').textContent = mixed ? `${state.tax}/${state.taxCom}/${state.taxInd} %` : `${state.tax} %`;
+    $('tax').title = 'Verschiebt alle drei Steuern gemeinsam. Einzeln unter „Steuern & Förderung“.';
+    if (panels) panels.badge();
     $('advice').textContent = `💡 ${Sim.advice(state)}`;
     if (selected) showInfo(selected[0], selected[1]);
     document.documentElement.style.setProperty('--top', `${$('topbar').offsetHeight + 16}px`);
@@ -387,6 +402,8 @@
     }
     for (const t of TOOLS) if (!t.button) toolButton(t);
     for (const [id, name, icon, open] of [
+      ['talkButton', 'Gespräche', '✉', () => panels.openTalk()],
+      ['politicsButton', 'Steuern & Förderung', '€', () => panels.openPolitics()],
       ['tradeButton', 'Handel', '⇄', () => showTrade()],
       ['cityButton', 'Stadtbericht', '☰', () => showCity()],
       ['landButton', 'Land kaufen', '⊞', () => showLand()]
@@ -394,6 +411,11 @@
       const button = makeButton('panelButton', [['span', icon, 'icon'], ['span', name, 'name']]);
       button.id = id;
       button.addEventListener('click', () => { button.blur(); open(); });
+      if (id === 'talkButton') {
+        const count = element(button, 'i', '', 'badge');
+        count.id = 'talkBadge';
+        count.hidden = true;
+      }
       $('tools').appendChild(button);
     }
   }
@@ -833,13 +855,10 @@
       buy.textContent = 'Wirklich kaufen? Das gilt für immer';
       return;
     }
-    const result = Sim.buyLand(state);
-    if (!result.ok) { renderLand(); return; }
-    vehicles.reset();
-    selected = null;
-    marker = null;
-    $('info').hidden = true;
-    shiftCamera(result.offset);
+    const origin = Sim.originOf(state);
+    if (!Sim.buyLand(state).ok) { renderLand(); return; }
+    forgetTiles();
+    shiftCamera(origin);
     cam.zoom = Math.min(cam.zoom, 0.55); // so sieht man das neue Land
     save();
     playerChanged();
@@ -851,6 +870,23 @@
   /* ---------- Stadtbericht ---------- */
   let cityTab = 'voices';
   const points = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`;
+
+  /* ---------- Wohnhäuser der Menschen ---------- */
+  // Schilder mit Namen für eine Weile; wer nicht eingezogen ist, hat keins
+  function showHomes(people) {
+    homePins = { people, until: performance.now() + 20000 };
+    if (people.length === 1) {
+      const home = state.people.list[people[0]].home;
+      selectTool(TOOLS[0]);
+      showCategory(null);
+      renderer.centerOn(home % state.size, (home / state.size) | 0);
+      clampCamera();
+    }
+  }
+  const pins = (time) => (homePins && time < homePins.until ? homePins.people : [])
+    .map((k) => ({ k, home: state.people.list[k].home }))
+    .filter((p) => p.home >= 0)
+    .map((p) => ({ x: p.home % state.size, y: (p.home / state.size) | 0, text: People.PERSONAS[p.k].name }));
 
   // Karte zum Haus oder Gebäude und das Info-Fenster dazu öffnen
   function visit(x, y) {
@@ -1016,10 +1052,11 @@
     clampCamera();
   }
 
-  // Nach einem Landkauf liegt jedes Feld um `offset` weiter in beide Richtungen
-  function shiftCamera(offset) {
+  // Nach einem Landkauf liegen alle Felder weiter innen; `before` ist der Ursprung von vorher
+  function shiftCamera(before) {
+    const offset = Sim.originOf(state) - before;
     if (!offset) return;
-    cam.y += offset * 32;
+    renderer.shiftTiles(offset);
     clampCamera();
   }
 
@@ -1115,7 +1152,8 @@
     arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1]
   };
 
-  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco', 'trade', 'city', 'land'].some((id) => !$(id).hidden);
+  const modalOpen = () => ['dialog', 'choice', 'idle', 'levels', 'levelUp', 'eco', 'trade', 'city', 'land', 'politics', 'talk']
+    .some((id) => !$(id).hidden);
 
   function setOverlay(value) {
     view.overlay = value;
@@ -1126,7 +1164,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || modalOpen()) return;
-    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
     const key = e.key.toLowerCase();
     if (PAN_KEYS[key]) { keys.add(key); e.preventDefault(); return; }
     if (e.code === 'Space') { e.preventDefault(); setSpeed(speed ? 0 : 1); return; }
@@ -1151,9 +1189,13 @@
     button.addEventListener('click', () => { setSpeed(Number(button.dataset.speed)); button.blur(); });
   }
 
+  // Der Regler oben verschiebt alle drei Steuern um denselben Betrag; Unterschiede bleiben erhalten
   $('tax').addEventListener('input', (e) => {
-    state.tax = Number(e.target.value);
-    Sim.recompute(state);
+    const shift = Number(e.target.value) - state.tax;
+    if (!shift) return;
+    Sim.setTax(state, 'res', state.tax + shift);
+    Sim.setTax(state, 'com', state.taxCom + shift);
+    Sim.setTax(state, 'ind', state.taxInd + shift);
     updateHud();
   });
   $('tax').addEventListener('change', (e) => { save(); playerChanged(); e.target.blur(); });
@@ -1214,10 +1256,10 @@
     fetch: (url, init) => window.fetch(url, init),
     getSave: save,
     applySave(text) {
-      const size = state.size;
+      const origin = Sim.originOf(state);
       state = Sim.deserialize(text);
       // Wurde auf dem anderen Gerät Land gekauft, bleibt der Blick auf derselben Stelle
-      shiftCamera((state.size - size) / 2);
+      shiftCamera(origin);
       resetView();
       save();
       updateHud();
@@ -1478,13 +1520,19 @@
   /* ---------- Spielschleife ---------- */
   function step() {
     const events = Sim.tick(state);
+    panels.month(People.month(state), events.filter((event) => event.kind === 'diplomacy'));
     for (const event of events) {
+      if (event.kind === 'diplomacy') continue;
       if (event.kind === 'level') celebrate(event);
       else if (event.kind === 'goal') toast(`🌿 ${event.text}`, 'good', showEco);
       else if (event.x === undefined) toast(event.text, event.kind);
       else {
         marker = { x: event.x, y: event.y, until: performance.now() + 9000 };
-        toast(`${event.text} (zum Ansehen klicken)`, event.kind, () => renderer.centerOn(event.x, event.y));
+        const origin = Sim.originOf(state);
+        toast(`${event.text} (zum Ansehen klicken)`, event.kind, () => {
+          const offset = Sim.originOf(state) - origin; // falls inzwischen Land dazukam
+          renderer.centerOn(event.x + offset, event.y + offset);
+        });
       }
     }
     updateHud();
@@ -1512,6 +1560,7 @@
     view.light = currentLight();
     Object.assign(view, vehicles.update(state, dt, speed > 0 && !modalOpen()));
     view.markers = marker && time < marker.until ? [marker] : [];
+    view.pins = pins(time);
     renderer.draw(state, view, time);
     if (time - miniClock > 200) {
       miniClock = time;
@@ -1523,6 +1572,19 @@
   window.addEventListener('resize', () => { renderer.resize(); updateHud(); });
   window.addEventListener('beforeunload', save);
 
+  panels = Panels.create({
+    state: () => state,
+    element,
+    euro,
+    save,
+    playerChanged,
+    updateHud,
+    toast,
+    openEco: () => showEco(),
+    openModal: () => { keys.clear(); drag = null; },
+    date: (month) => `${MONTHS[month % 12]} ${1900 + Math.floor(month / 12)}`,
+    showHomes
+  });
   buildToolbar();
   const saved = load();
   renderer.resize();

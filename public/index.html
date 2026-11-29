@@ -31,7 +31,7 @@
       </div>
     </div>
     <label class="stat tax">
-      <span class="label">Steuer <b id="taxValue">9 %</b></span>
+      <span class="label">Steuern <b id="taxValue">9 %</b></span>
       <input id="tax" type="range" min="0" max="20" step="1" value="9">
     </label>
     <button id="ecoButton" class="ecoButton" type="button" title="Umweltbilanz, Programme und Ziele">
@@ -100,6 +100,7 @@
       <p>Häuser wachsen über 5 Stufen. Dafür brauchen sie je nach Stufe Bodenwert, Dienste und Freizeit – mit „Ansehen“ siehst du, was fehlt. Gegen Stau helfen Busse, Räder, Bahnhöfe und die <b>U-Bahn</b>.</p>
       <p>Straßen und Gleise bis zum Kartenrand führen zu den Nachbarstädten: Unter <b>Handel</b> schließt du Verträge. Gleiche Großbauten direkt nebeneinander werden eine Einheit, etwa ein Hauptbahnhof. Im <b>Stadtbericht</b> sprechen die Einwohner.</p>
       <p>Wird es eng, kannst du ab der Stufe „Stadt“ unter <b>Land kaufen</b> die Karte erweitern.</p>
+      <p>Zehn Menschen ziehen nach und nach ein. Unter <b>Gespräche</b> liest du ihre Berichte, chattest mit ihnen, gibst ihnen Anweisungen und sprichst mit den Rathäusern der Nachbarstädte. Unter <b>Steuern &amp; Förderung</b> stellst du alles einzeln ein.</p>
       <p>Oben zeigt der <b>Öko-Index</b> CO₂, Ökostrom, Luft, Müll und Wasser. Dort findest du auch Förderprogramme und Umweltziele mit Prämien.</p>
       <p class="keys">
         Bauen: linke Maustaste ziehen · Karte schieben: rechte Maustaste, Pfeiltasten oder WASD ·
@@ -187,6 +188,47 @@
     </div>
   </div>
 
+  <div id="politics" class="modal" hidden>
+    <div class="box panel wide" role="dialog" aria-labelledby="politicsTitle">
+      <h2 id="politicsTitle">Steuern &amp; Förderung</h2>
+      <p id="politicsSummary"></p>
+      <div class="columns">
+        <section>
+          <h3>Steuern</h3>
+          <div id="taxRows"></div>
+          <h3>Etats der Dienste</h3>
+          <p class="hint">Ein knapper Etat spart Unterhalt, verkleinert aber die Reichweite.</p>
+          <div id="serviceRows"></div>
+        </section>
+        <section>
+          <h3>Förderungen</h3>
+          <div id="subsidyRows"></div>
+          <h3>Abrechnung je Monat</h3>
+          <div id="budgetRows"></div>
+        </section>
+      </div>
+      <div class="buttons">
+        <button id="politicsClose" class="primary" type="button">Weiterbauen</button>
+        <button id="politicsEco" type="button">Umweltprogramme</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="talk" class="modal" hidden>
+    <div class="box panel wide" role="dialog" aria-labelledby="talkTitle">
+      <div class="talkHead">
+        <h2 id="talkTitle">Gespräche</h2>
+        <button id="talkClose" class="primary" type="button">Weiterbauen</button>
+      </div>
+      <div id="talkTabs" class="tabs" role="tablist">
+        <button type="button" role="tab" data-talk="news">Berichte</button>
+        <button type="button" role="tab" data-talk="people">Einwohner</button>
+        <button type="button" role="tab" data-talk="mayors">Rathäuser</button>
+      </div>
+      <div id="talkBody"></div>
+    </div>
+  </div>
+
   <div id="land" class="modal" hidden>
     <div class="box panel" role="dialog" aria-labelledby="landTitle">
       <h2 id="landTitle">Land kaufen</h2>
@@ -255,8 +297,12 @@
   </div>
 
   <script src="region.js"></script>
+  <script src="relations.js"></script>
+  <script src="personas.js"></script>
   <script src="sim.js"></script>
   <script src="report.js"></script>
+  <script src="people.js"></script>
+  <script src="talk.js"></script>
   <script src="cloud.js"></script>
   <script src="art.js"></script>
   <script src="art-zones.js"></script>
@@ -266,6 +312,7 @@
   <script src="landscape.js"></script>
   <script src="render.js"></script>
   <script src="vehicles.js"></script>
+  <script src="panels.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

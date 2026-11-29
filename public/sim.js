@@ -21,8 +21,10 @@
   const LAST_TYPE = T.VFARM;
   const LAST_TYPE_V2 = T.TVTOWER;
 
-  // Daten zu Großanlagen und Nachbarstädten (im Browser vorher geladen)
+  // Daten zu Großanlagen, Nachbarstädten und Menschen (im Browser vorher geladen)
   const Region = root.Region || require('./region.js');
+  const Relations = root.Relations || require('./relations.js');
+  const Personas = root.Personas || require('./personas.js');
   const { OFFERS, TRADE_RANK } = Region;
   const COMPLEXES = Region.complexTable(T);
 
@@ -47,7 +49,9 @@
   // Land dazukaufen: Jedes Mal kommt rund um die Karte ein Streifen dazu
   const LAND_STEP = 6;
   const LAND = [{ cost: 30000, rank: 4 }, { cost: 70000, rank: 5 }];
-  const MAX_SIZE = SIZE + 2 * LAND_STEP * LAND.length;
+  // Alle Kartengrößen: die erste und je eine nach jedem Kauf
+  const SIZES = [SIZE, ...LAND.map((_, k) => SIZE + 2 * LAND_STEP * (k + 1))];
+  const MAX_SIZE = SIZES[SIZES.length - 1];
 
   const LOG_MONTHS = 24;
   const LOG_LIMIT = 400;
@@ -260,6 +264,35 @@
   ];
   const ECO_GRADES = [[85, 'A'], [70, 'B'], [55, 'C'], [40, 'D'], [25, 'E'], [0, 'F']];
 
+  // Förderungen in vier Stufen. Wirkung und Kosten gelten je Stufe. Nur hinten anfügen
+  const SUBSIDIES = [
+    { id: 'housing', name: 'Wohnungsbau', rank: 2, perHead: 0.014, demand: { res: 0.06 },
+      desc: 'Zuschüsse für neue Wohnungen: mehr Nachfrage nach Wohngebieten.' },
+    { id: 'business', name: 'Gewerbe & Gründungen', rank: 2, perHead: 0.014, demand: { com: 0.06 },
+      desc: 'Gründerzuschüsse: mehr Nachfrage nach Gewerbe.' },
+    { id: 'industry', name: 'Industrie & Technik', rank: 2, perHead: 0.014, demand: { ind: 0.06 },
+      desc: 'Förderung für Betriebe: mehr Nachfrage nach Industrie.' },
+    { id: 'culture', name: 'Kultur & Vereine', rank: 2, perHead: 0.014, mood: 2,
+      desc: 'Feste, Vereine und freier Eintritt: Die Menschen sind zufriedener.' },
+    { id: 'social', name: 'Familien & Soziales', rank: 2, perHead: 0.014, mood: 1.5, calm: 0.08,
+      desc: 'Jugendtreffs und Beratung: zufriedenere Menschen und weniger Kriminalität.' }
+  ];
+  const SUBSIDY_LEVELS = ['Aus', 'Etwas', 'Spürbar', 'Stark'];
+
+  // Etats der Dienste in Prozent: Sie ändern Unterhalt und Reichweite. Nur hinten anfügen
+  const SERVICES = [
+    { id: 'police', name: 'Polizei' },
+    { id: 'fire', name: 'Feuerwehr' },
+    { id: 'school', name: 'Schulen' },
+    { id: 'hospital', name: 'Gesundheit' }
+  ];
+  const SERVICE_STEPS = [50, 75, 100, 125, 150];
+  const TAXES = { res: 'tax', com: 'taxCom', ind: 'taxInd' };
+  const MAX_TAX = 20;
+  // Posten der Monatsabrechnung; die Reihenfolge steht in Spielständen: nur hinten anfügen
+  const BUDGET_KEYS = ['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs', 'trade', 'imports',
+    'subsidies'];
+
   const policyBit = (id) => 1 << POLICIES.findIndex((p) => p.id === id);
   const hasPolicy = (s, id) => (s.policies & policyBit(id)) !== 0;
 
@@ -325,20 +358,23 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
+  const smooth = (t) => t * t * (3 - 2 * t);
+
+  // Weich gemittelt zwischen den vier Gitterpunkten `point(i, j)` rund um (gx, gy)
+  function smoothNoise(point, gx, gy) {
+    const x0 = Math.floor(gx), y0 = Math.floor(gy);
+    const fx = smooth(gx - x0), fy = smooth(gy - y0);
+    const a = point(x0, y0) + (point(x0 + 1, y0) - point(x0, y0)) * fx;
+    const b = point(x0, y0 + 1) + (point(x0 + 1, y0 + 1) - point(x0, y0 + 1)) * fx;
+    return a + (b - a) * fy;
+  }
+
   function valueNoise(s, size, cell) {
     const g = Math.ceil(size / cell) + 2;
     const pts = [];
     for (let i = 0; i < g * g; i++) pts.push(rand(s));
-    const smooth = (t) => t * t * (3 - 2 * t);
-    return (x, y) => {
-      const gx = x / cell, gy = y / cell;
-      const x0 = Math.floor(gx), y0 = Math.floor(gy);
-      const fx = smooth(gx - x0), fy = smooth(gy - y0);
-      const p = (i, j) => pts[j * g + i];
-      const a = p(x0, y0) + (p(x0 + 1, y0) - p(x0, y0)) * fx;
-      const b = p(x0, y0 + 1) + (p(x0 + 1, y0 + 1) - p(x0, y0 + 1)) * fx;
-      return a + (b - a) * fy;
-    };
+    const point = (i, j) => pts[j * g + i];
+    return (x, y) => smoothNoise(point, x / cell, y / cell);
   }
 
   function generateTerrain(s) {
@@ -381,6 +417,19 @@
     });
   }
 
+  /* ---------- Lage trotz Landkauf ---------- */
+  // So viele Felder ist die erste Karte durch Landkäufe vom Rand weggerückt
+  const originOf = (s) => (s.size - SIZE) / 2;
+
+  // Feste Nummer eines Feldes, die Landkäufe übersteht; auf der ersten Karte ist es sein ursprünglicher Index
+  function placeOf(s, i) {
+    const origin = originOf(s), x = (i % s.size) - origin, y = ((i / s.size) | 0) - origin;
+    if (x >= 0 && y >= 0 && x < SIZE && y < SIZE) return y * SIZE + x;
+    // Zugekaufte Felder zählen hinter denen der ersten Karte weiter
+    const margin = (MAX_SIZE - SIZE) / 2;
+    return SIZE * SIZE + (y + margin) * MAX_SIZE + x + margin;
+  }
+
   // Alles, was je Feld gespeichert oder berechnet wird
   function tileArrays(count) {
     const out = { unit: new Int32Array(count) };
@@ -411,7 +460,11 @@
       seed: seed >>> 0,
       rng: seed >>> 0,
       money: 20000,
-      tax: 9,
+      tax: 9,          // Wohnsteuer
+      taxCom: 9,       // Gewerbesteuer
+      taxInd: 9,       // Industriesteuer
+      subsidies: SUBSIDIES.map(() => 0),
+      services: SERVICES.map(() => 100),
       month: 0,
       disasters: true,
       sandbox: false,
@@ -422,11 +475,14 @@
       trade: 0,        // abgeschlossene Handelsverträge (Bitmuster)
       log: new Map(),  // Verlauf je Gebäude: Ecke -> { type, built, values }
       partners: Region.partnersFor(seed >>> 0),
+      ties: Relations.create(),   // Beziehungen zu den Nachbarstädten
+      people: Personas.create(),  // zehn Menschen, ihre Berichte und Gespräche
+      perks: { price: {}, volume: {}, dirt: {}, demand: { res: 0, com: 0, ind: 0 }, mood: 0 },
       groups: new Map(),   // Großanlagen (je Feld stehen Einheit und Stufe in `unit` und `tier`)
       links: null,         // Fernanschlüsse an den Kartenrändern
       ...tileArrays(size * size),
       stats: {},
-      budget: { income: 0, upkeep: 0, tickets: 0, admin: 0, fees: 0, fares: 0, fund: 0, programs: 0, trade: 0, imports: 0 }
+      budget: Object.fromEntries(BUDGET_KEYS.map((k) => [k, 0]))
     };
     generateTerrain(s);
     recompute(s);
@@ -713,7 +769,16 @@
     const table = BONUS[s.type[i]];
     return table && table[key] ? table[key][s.tier[i]] : fallback;
   };
-  const upkeepOf = (s, i) => BUILDINGS[s.type[i]].upkeep * (s.tier[i] && HUBS.includes(s.type[i]) ? HUB_SAVING : 1);
+  const subsidyOf = (s, id) => s.subsidies[SUBSIDIES.findIndex((x) => x.id === id)];
+  // 1 = voller Etat; 0,5 bis 1,5
+  const serviceShare = (s, id) => {
+    const k = SERVICES.findIndex((x) => x.id === id);
+    return k < 0 ? 1 : s.services[k] / 100;
+  };
+  const upkeepOf = (s, i) => {
+    const b = BUILDINGS[s.type[i]];
+    return b.upkeep * (s.tier[i] && HUBS.includes(s.type[i]) ? HUB_SAVING : 1) * (b.cover ? serviceShare(s, b.cover) : 1);
+  };
   const ticketsOf = (s, i) => {
     const b = BUILDINGS[s.type[i]];
     return b.tickets && s.active[i] ? Math.min(b.tickets[1], s.stats.pop * b.tickets[0]) * bonus(s, i, 'tickets', 1) : 0;
@@ -743,14 +808,17 @@
     return found;
   }
 
+  const isWater = (s, i) => s.terrain[i] === TERRAIN.WATER;
+
+  // Führt das Gewässer ab `start` bis zum Kartenrand? `seen` merkt sich die schon abgesuchten Felder
+  const reachesEdge = (s, start, seen) => exitsOf(s, component(s, start, (j) => isWater(s, j), seen)).size > 0;
+
   // Führt vom Wasser neben diesen Gebäuden ein Weg bis zum Kartenrand?
   function seaRouteFrom(s, tiles) {
-    const wet = (j) => s.terrain[j] === TERRAIN.WATER;
     const seen = new Uint8Array(s.type.length);
     for (const i of tiles) {
       for (const j of neighbors(s, i)) {
-        if (seen[j] || !wet(j)) continue;
-        if (exitsOf(s, component(s, j, wet, seen)).size) return true;
+        if (!seen[j] && isWater(s, j) && reachesEdge(s, j, seen)) return true;
       }
     }
     return false;
@@ -838,15 +906,18 @@
   const hasDeal = (s, id) => (s.trade & offerBit(id)) !== 0;
   const mayTrade = (s) => s.sandbox || rank(s) >= TRADE_RANK;
   // Höchstmenge eines laufenden Vertrags; 0, wenn er ruht
+  // Gemeinsame Vorhaben mit Nachbarstädten ändern Mengen und Preise
   const dealVolume = (s, offer, live = true) => (hasDeal(s, offer.id) && mayTrade(s)
-    ? Math.round(offer.volume * linkStrength(s, offer.partner, live)) : 0);
+    ? Math.round(offer.volume * (s.perks.volume[offer.id] || 1) * linkStrength(s, offer.partner, live)) : 0);
+  const priceOf = (s, offer) => offer.price * (s.perks.price[offer.id] || 1);
   const book = (s, offer, units) => {
-    s.stats.deals[offer.id] = { units, money: units * offer.price * (offer.kind === 'powerIn' || offer.kind === 'wasteOut' ? -1 : 1) };
+    s.stats.deals[offer.id] = { units, money: units * priceOf(s, offer) * (offer.kind === 'powerIn' || offer.kind === 'wasteOut' ? -1 : 1) };
   };
 
   function setDeal(s, id, on) {
     const offer = OFFERS.find((o) => o.id === id);
     if (!offer || (on && !mayTrade(s))) return false;
+    if (!on && hasDeal(s, id)) Relations.dealEnded(s, offer);
     s.trade = on ? s.trade | offerBit(id) : s.trade & ~offerBit(id);
     recompute(s);
     return true;
@@ -961,7 +1032,7 @@
         open -= taken;
         if (co2 <= 0.1) clean += taken;
         if (co2 >= 1) coal += taken;
-        dirty += taken * co2;
+        dirty += taken * co2 * ((list[0].offer && s.perks.dirt[list[0].offer.id]) || 1);
         for (const plant of list) {
           if (plant.offer) book(s, plant.offer, Math.round((taken * plant.power) / available));
           else {
@@ -1264,7 +1335,9 @@
       if (type === T.CITYPARK) spread([0.12, 5], (j, strength, falloff) => { s.pollution[j] -= strength * falloff; });
       if (b.cover) {
         const cover = s[b.cover];
-        forRadius(s, cx, cy, b.radius + half + bonus(s, i, 'radius', 0), (j) => { cover[j] = 1; });
+        // Ein knapper oder üppiger Etat verkleinert oder vergrößert die Reichweite
+        const reach = (b.radius + half + bonus(s, i, 'radius', 0)) * (0.5 + serviceShare(s, b.cover) * 0.5);
+        forRadius(s, cx, cy, reach, (j) => { cover[j] = 1; });
       }
       if (b.trips) forRadius(s, cx, cy, 5 + half, (j) => { trips[j] += b.trips / 2; });
       if (b.demand) {
@@ -1307,10 +1380,12 @@
       forRadius(s, i % n, (i / n) | 0, 1, (j) => { s.pollution[j] += fumes; });
     }
 
+    // Soziale Förderung beruhigt die Viertel
+    const calm = 1 - subsidyOf(s, 'social') * SUBSIDIES.find((x) => x.id === 'social').calm;
     for (let i = 0; i < len; i++) {
       s.pollution[i] = clamp(s.pollution[i], 0, 1);
       const crime = clamp((density[i] - 34) / 190, 0, 0.7);
-      s.crime[i] = s.police[i] ? crime * 0.2 : crime;
+      s.crime[i] = (s.police[i] ? crime * 0.2 : crime) * calm;
       s.value[i] = clamp(
         0.33 +
         // Am verschmutzten Wasser wohnt niemand gern
@@ -1397,6 +1472,8 @@
       factor('crime', 'Kriminalität', -st.avgCrime * 45),
       factor('jam', 'Stau', -st.avgJam * 28),
       factor('tax', 'Steuern', -(s.tax - 9) * 3),
+      ...SUBSIDIES.filter((x) => x.mood).map((x) => factor(x.id, `Förderung ${x.name}`, x.mood * subsidyOf(s, x.id))),
+      factor('partners', 'Städtefreundschaften', s.perks.mood),
       factor('power', 'Stromausfälle', -(st.zones ? (st.dark / st.zones) * 30 : 0))
     ];
   }
@@ -1493,16 +1570,20 @@
     const st = s.stats;
     const workers = st.pop * 0.5;
     const jobs = st.comJobs + st.indJobs;
-    const taxEffect = -(s.tax - 9) * 0.09;
+    // Steuern wirken je Zone einzeln, Förderungen legen etwas drauf
+    const taxEffect = (rate) => -(rate - 9) * 0.09;
+    const support = (zone) => SUBSIDIES.reduce((sum, x) => sum + ((x.demand && x.demand[zone]) || 0) * subsidyOf(s, x.id),
+      s.perks.demand[zone]);
     // In eine saubere Stadt ziehen die Leute lieber
     const mood = (st.happiness - 55) / 150 + (st.pop >= 100 ? ((st.eco.score - 50) / 500) * ecoWeight(s) : 0);
 
     const need = (target, have) => clamp((target - have) / (20 + have * 0.15), -1, 1);
 
-    st.demandRes = clamp(need(jobs + 35, workers) + taxEffect + mood, -1, 1);
-    st.demandCom = clamp(need(st.pop * 0.23 + 4 + (st.boostCom || 0), st.comJobs) + taxEffect, -1, 1);
-    st.demandInd = clamp(need(workers * 0.62 + 24 + (st.boostInd || 0), st.indJobs) + taxEffect -
-      (hasPolicy(s, 'rules') ? 0.12 : 0), -1, 1);
+    st.demandRes = clamp(need(jobs + 35, workers) + taxEffect(s.tax) + mood + support('res'), -1, 1);
+    st.demandCom = clamp(need(st.pop * 0.23 + 4 + (st.boostCom || 0), st.comJobs) + taxEffect(s.taxCom) +
+      support('com'), -1, 1);
+    st.demandInd = clamp(need(workers * 0.62 + 24 + (st.boostInd || 0), st.indJobs) + taxEffect(s.taxInd) -
+      (hasPolicy(s, 'rules') ? 0.12 : 0) + support('ind'), -1, 1);
   }
 
   /* ---------- Umwelt ---------- */
@@ -1552,6 +1633,7 @@
   function recompute(s) {
     computeComplexes(s);
     computeLinks(s);
+    s.perks = Relations.effects(s, (id) => linkStrength(s, id, false) > 0);
     computePower(s);
     computeMaps(s);
     countCity(s);
@@ -1689,7 +1771,7 @@
   /* ---------- Haushalt und Monatsablauf ---------- */
   function computeBudget(s) {
     const st = s.stats;
-    const taxes = (st.pop * 0.28 + (st.comJobs + st.indJobs) * 0.3) * (s.tax / 9);
+    const taxes = st.pop * 0.28 * (s.tax / 9) + st.comJobs * 0.3 * (s.taxCom / 9) + st.indJobs * 0.3 * (s.taxInd / 9);
     let upkeep = 0, tickets = 0;
     for (let i = 0; i < s.type.length; i++) {
       const b = BUILDINGS[s.type[i]];
@@ -1709,12 +1791,13 @@
     // Der Klimafonds belohnt saubere Städte
     const fund = st.pop >= 500 ? st.pop * Math.max(0, st.eco.score - 60) * 0.0025 : 0;
     const programs = POLICIES.reduce((sum, p) => sum + (hasPolicy(s, p.id) ? policyCost(s, p) : 0), 0);
+    const subsidies = SUBSIDIES.reduce((sum, x) => sum + subsidyCost(s, x, subsidyOf(s, x.id)), 0);
     return {
       income: Math.round(taxes + tickets + fares + fees + fund + trade),
-      upkeep: Math.round(upkeep + admin + programs + imports),
+      upkeep: Math.round(upkeep + admin + programs + imports + subsidies),
       tickets: Math.round(tickets), admin: Math.round(admin), fees: Math.round(fees),
       fares: Math.round(fares), fund: Math.round(fund), programs: Math.round(programs),
-      trade: Math.round(trade), imports: Math.round(imports)
+      trade: Math.round(trade), imports: Math.round(imports), subsidies: Math.round(subsidies)
     };
   }
 
@@ -1723,6 +1806,33 @@
     if (!policy.perHead) return 0;
     const people = s.stats.pop + (s.stats.comJobs + s.stats.indJobs) * 0.5;
     return Math.round(Math.max(8, people * policy.perHead));
+  }
+  // Eine Förderung kostet je Stufe so viel wie ein Programm mit demselben Satz
+  const subsidyCost = (s, subsidy, level) => (level ? policyCost(s, subsidy) * level : 0);
+
+  function setTax(s, zone, value) {
+    const rate = clamp(Math.round(value), 0, MAX_TAX);
+    const zones = zone === 'all' ? Object.keys(TAXES) : [zone];
+    if (!Number.isFinite(rate) || zones.some((z) => !TAXES[z])) return false;
+    for (const z of zones) s[TAXES[z]] = rate;
+    recompute(s);
+    return true;
+  }
+
+  function setSubsidy(s, id, level) {
+    const k = SUBSIDIES.findIndex((x) => x.id === id);
+    if (k < 0 || !SUBSIDY_LEVELS[level] || (level > s.subsidies[k] && !s.sandbox && rank(s) < SUBSIDIES[k].rank)) return false;
+    s.subsidies[k] = level;
+    recompute(s);
+    return true;
+  }
+
+  function setService(s, id, percent) {
+    const k = SERVICES.findIndex((x) => x.id === id);
+    if (k < 0 || !SERVICE_STEPS.includes(percent)) return false;
+    s.services[k] = percent;
+    recompute(s);
+    return true;
   }
 
   function setPolicy(s, id, on) {
@@ -1777,9 +1887,40 @@
       });
     }
     checkGoals(s, events);
+    for (const news of Relations.month(s, neighbourView(s))) {
+      events.push({ kind: 'diplomacy', partner: news.partner, type: news.type, up: news.up, text: news.text });
+    }
     recordLog(s);
     return events;
   }
+
+  /* ---------- Nachbarschaft ---------- */
+  // Fährt ein Zug in diese Nachbarstadt?
+  function railTo(s, id) {
+    const side = s.partners.find((p) => p.id === id).side;
+    const link = s.links.sides[side];
+    return link.rail >= 0 && [...link.units].some((u) => groupRuns(s, s.groups.get(u)));
+  }
+  const neighbourView = (s) => ({
+    mayTrade: mayTrade(s),
+    strength: (id) => linkStrength(s, id),
+    rail: (id) => railTo(s, id),
+    eco: s.stats.eco.score,
+    coal: s.stats.coalUsed >= 0.5,
+    dirty: s.stats.avgPollution > 0.1,
+    pop: s.stats.pop
+  });
+
+  // Vorhaben und Besuche verändern Mengen, Preise oder Stimmung: danach neu rechnen
+  const andRecompute = (s, result) => {
+    if (result.ok) recompute(s);
+    return result;
+  };
+  // Ohne Verbindung würde ein Vorhaben nur ruhen: erst anschließen, dann bezahlen
+  const startProject = (s, id, project) => andRecompute(s, linkStrength(s, id, false) > 0
+    ? Relations.startProject(s, id, project) : { ok: false, reason: 'Dafür braucht es eine Straße oder ein Gleis dorthin' });
+  const visit = (s, id) => andRecompute(s, Relations.visit(s, id, linkStrength(s, id, false) > 0));
+  const answerRequest = (s, id, accept) => andRecompute(s, Relations.answerRequest(s, id, accept));
 
   /* ---------- Verlauf je Gebäude ---------- */
   // Welche Kennzahl wird bei einem Gebäude Monat für Monat festgehalten?
@@ -1843,9 +1984,9 @@
   /* ---------- Land dazukaufen ---------- */
   // Was kostet der nächste Streifen, und ab wann gibt es ihn? null = die Karte ist ganz ausgebaut
   function landOffer(s) {
-    const next = LAND[(s.size - SIZE) / (2 * LAND_STEP)];
+    const bought = SIZES.indexOf(s.size), next = LAND[bought];
     if (!next) return null;
-    const size = s.size + 2 * LAND_STEP;
+    const size = SIZES[bought + 1];
     return {
       size, cost: next.cost, rank: next.rank, tiles: size * size - s.size * s.size,
       unlocked: s.sandbox || rank(s) >= next.rank, affordable: s.money >= next.cost
@@ -1860,18 +2001,27 @@
     if (!offer.affordable) return refuse('Dafür reicht das Geld nicht');
     s.money -= offer.cost;
     expand(s, LAND_STEP);
-    return { ok: true, offset: LAND_STEP, cost: offer.cost };
+    return { ok: true };
+  }
+
+  /*
+   * Die vier Ränder (Nord, Ost, Süd, West) eines Quadrats aus `len` × `len` Feldern, das auf einer
+   * `n` breiten Karte bei (from, from) beginnt: `at(k)` ist das k-te Randfeld, `dx`/`dy` zeigen nach außen.
+   */
+  function edgesOf(n, from, len) {
+    const far = from + len - 1;
+    return [
+      { at: (k) => from * n + from + k, dx: 0, dy: -1 },
+      { at: (k) => (from + k) * n + far, dx: 1, dy: 0 },
+      { at: (k) => far * n + from + k, dx: 0, dy: 1 },
+      { at: (k) => (from + k) * n + from, dx: -1, dy: 0 }
+    ];
   }
 
   // Wo verlassen Straßen und Gleise die Karte? Diese Strecken führen im neuen Land weiter
   function edgeRoutes(s) {
     const n = s.size, routes = [];
-    const sides = [
-      { at: (k) => k, dx: 0, dy: -1 },
-      { at: (k) => k * n + n - 1, dx: 1, dy: 0 },
-      { at: (k) => (n - 1) * n + k, dx: 0, dy: 1 },
-      { at: (k) => k * n, dx: -1, dy: 0 }
-    ];
+    const sides = edgesOf(n, 0, n);
     for (const fits of [isRoad, isRail]) {
       const seen = new Uint8Array(s.type.length);
       for (let start = 0; start < s.type.length; start++) {
@@ -1901,21 +2051,17 @@
     return routes;
   }
 
+  // Feste Zufallszahl je Lage; die Verschiebung hält auch Orte links und über der ersten Karte positiv
+  const spotHash = (seed, x, y) => Region.mix(seed, Region.mix(x + 1000, y + 1000));
+
   // Glattes Rauschen, das nur von der Karte und der Lage abhängt, nicht vom Spielzufall
-  function landNoise(seed, x, y, cell, salt) {
-    const gx = x / cell, gy = y / cell, x0 = Math.floor(gx), y0 = Math.floor(gy);
-    const smooth = (t) => t * t * (3 - 2 * t);
-    const fx = smooth(gx - x0), fy = smooth(gy - y0);
-    const point = (i, j) => Region.mix(seed + salt, Region.mix(i + 1000, j + 1000)) / 4294967296;
-    const top = point(x0, y0) + (point(x0 + 1, y0) - point(x0, y0)) * fx;
-    const bottom = point(x0, y0 + 1) + (point(x0 + 1, y0 + 1) - point(x0, y0 + 1)) * fx;
-    return top + (bottom - top) * fy;
-  }
+  const landNoise = (seed, x, y, cell, salt) =>
+    smoothNoise((i, j) => spotHash(seed + salt, i, j) / 4294967296, x / cell, y / cell);
 
   // Der neue Streifen: viel Wiese, etwas Wald; Fluss und Seen am alten Rand setzen sich fort
   function growLand(s, m) {
     const n = s.size, old = n - 2 * m;
-    const origin = (n - SIZE) / 2; // um so viel ist die erste Karte inzwischen verschoben
+    const origin = originOf(s);
     const river = riverOf(s.seed);
     for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
@@ -1927,20 +2073,17 @@
         const spill = s.terrain[cy * n + cx] === TERRAIN.WATER && away <= 1 + Math.floor(landNoise(s.seed, wx, wy, 3, 2) * 3);
         if (spill || (across >= from && across < from + 3)) s.terrain[i] = TERRAIN.WATER;
         else if (landNoise(s.seed, wx, wy, 5, 1) > 0.72) s.terrain[i] = TERRAIN.FOREST;
-        s.variant[i] = Region.mix(s.seed, Region.mix(wx + 1000, wy + 1000)) & 255;
+        s.variant[i] = spotHash(s.seed, wx, wy) & 255;
       }
     }
-    // Was bisher bis zum Rand reichte, muss weiter dorthin reichen: sonst verlöre ein Hafen seinen Seeweg
-    const wet = (j) => s.terrain[j] === TERRAIN.WATER;
-    const far = m + old - 1;
-    for (const [at, dx, dy] of [
-      [(k) => [m + k, m], 0, -1], [(k) => [far, m + k], 1, 0], [(k) => [m + k, far], 0, 1], [(k) => [m, m + k], -1, 0]
-    ]) {
+    // Was bisher bis zum Rand reichte, muss weiter dorthin reichen: sonst verlöre ein Hafen seinen Seeweg.
+    // Jedes abgesuchte Gewässer erreicht den Rand schon oder bekommt gleich einen Kanal dorthin.
+    const checked = new Uint8Array(n * n);
+    for (const { at, dx, dy } of edgesOf(n, m, old)) {
       for (let k = 0; k < old; k++) {
-        const [x, y] = at(k);
-        if (!wet(y * n + x)) continue;
-        if (exitsOf(s, component(s, y * n + x, wet, new Uint8Array(n * n))).size) continue;
-        for (let step = 1; step <= m; step++) s.terrain[(y + dy * step) * n + x + dx * step] = TERRAIN.WATER;
+        const i = at(k);
+        if (checked[i] || !isWater(s, i) || reachesEdge(s, i, checked)) continue;
+        for (let step = 1; step <= m; step++) s.terrain[i + step * (dy * n + dx)] = TERRAIN.WATER;
       }
     }
   }
@@ -1948,25 +2091,25 @@
   function expand(s, m) {
     const old = s.size, n = old + 2 * m;
     const routes = edgeRoutes(s);
-    const before = Object.fromEntries(ARRAYS.map((key) => [key, s[key]]));
     const move = (i) => (((i / old) | 0) + m) * n + (i % old) + m;
 
-    s.size = n;
-    Object.assign(s, tileArrays(n * n));
+    const grown = tileArrays(n * n);
     for (const key of ARRAYS) {
-      for (let i = 0; i < old * old; i++) s[key][move(i)] = before[key][i];
+      for (let i = 0; i < old * old; i++) grown[key][move(i)] = s[key][i];
     }
+    Object.assign(s, grown);
+    s.size = n;
     s.log = new Map([...s.log].map(([a, entry]) => [move(a), entry]));
+    for (const person of s.people.list) if (person.home >= 0) person.home = move(person.home);
     growLand(s, m);
 
     for (const route of routes) {
-      let x = (route.i % old) + m, y = ((route.i / old) | 0) + m;
+      let j = move(route.i);
       for (let step = 0; step < m; step++) {
-        x += route.dx;
-        y += route.dy;
-        const j = y * n + x, there = s.type[j];
+        j += route.dy * n + route.dx; // immer nach außen, also nie über den Kartenrand
+        const there = s.type[j];
         const crossing = there === T.CROSSING || (route.rail ? isRoad(there) : there === T.RAIL);
-        s.type[j] = crossing ? T.CROSSING : route.rail ? T.RAIL : route.avenue ? T.AVENUE : T.ROAD;
+        clearTile(s, j, crossing ? T.CROSSING : route.rail ? T.RAIL : route.avenue ? T.AVENUE : T.ROAD);
         if (s.terrain[j] === TERRAIN.FOREST) s.terrain[j] = TERRAIN.GRASS;
       }
     }
@@ -2107,6 +2250,7 @@
     if (rank(s) >= 4 && st.hospitalShare < 0.4) return 'Ein Krankenhaus erlaubt die höchste Wohnstufe.';
     if (s.disasters && st.pop > 200 && !has(T.FIRE)) return 'Ohne Feuerwehr kann ein Brand viel zerstören.';
     if (s.tax > 12) return 'Hohe Steuern schrecken Zuzügler ab.';
+    if (Math.max(s.taxCom, s.taxInd) > 12) return 'Hohe Gewerbe- und Industriesteuern bremsen neue Betriebe.';
     if (st.pop > 1000 && st.eco.score < 55) return 'Dein Öko-Index ist niedrig. Der Knopf „Umwelt“ oben zeigt, wo es hakt.';
     const more = landOffer(s);
     if (more && more.unlocked && st.pop > 2000 && freeShare(s) < 0.2) {
@@ -2154,11 +2298,13 @@
 
   function serialize(s) {
     const out = {
-      // Fassung 5 nur für vergrößerte Karten: Alle anderen Stände bleiben wie bisher
-      version: s.size > SIZE ? 5 : 4, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
+      version: 6, size: s.size, seed: s.seed, rng: s.rng, money: s.money, tax: s.tax,
       month: s.month, disasters: s.disasters, sandbox: s.sandbox, milestone: s.milestone, budget: s.budget,
       policies: s.policies, goals: s.goals, grace: s.grace, trade: s.trade,
-      log: [...s.log].sort((a, b) => a[0] - b[0]).map(([a, entry]) => [a, entry.built, ...entry.values])
+      log: [...s.log].sort((a, b) => a[0] - b[0]).map(([a, entry]) => [a, entry.built, ...entry.values]),
+      fiscal: { com: s.taxCom, ind: s.taxInd, subsidies: s.subsidies, services: s.services },
+      ties: Relations.pack(s.ties),
+      people: Personas.pack(s.people)
     };
     for (const key of ARRAYS) out[key] = pack(s[key]);
     return JSON.stringify(out);
@@ -2196,10 +2342,25 @@
     }
   }
 
+  // Steuern je Zone, Förderungen und Etats; neue Einträge am Ende der Listen sind anfangs aus bzw. voll
+  function readFiscal(s, fiscal) {
+    const broken = () => { throw new Error('Spielstand ist beschädigt'); };
+    const rate = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_TAX ? v : broken());
+    if (!fiscal || !Array.isArray(fiscal.subsidies) || !Array.isArray(fiscal.services)) broken();
+    s.taxCom = rate(fiscal.com);
+    s.taxInd = rate(fiscal.ind);
+    fiscal.subsidies.slice(0, SUBSIDIES.length).forEach((v, k) => { s.subsidies[k] = SUBSIDY_LEVELS[v] ? v : broken(); });
+    fiscal.services.slice(0, SERVICES.length).forEach((v, k) => { s.services[k] = SERVICE_STEPS.includes(v) ? v : broken(); });
+  }
+
+  // Welche Kartengrößen eine Format-Version haben darf
+  const sizesOf = (version) => (version === 6 ? SIZES : version === 5 ? SIZES.slice(1) : [SIZE]);
+
   function deserialize(json) {
     const d = JSON.parse(json);
-    const sizes = d && d.version === 5 ? LAND.map((_, k) => SIZE + 2 * LAND_STEP * (k + 1)) : [SIZE];
-    if (!d || ![1, 2, 3, 4, 5].includes(d.version) || !sizes.includes(d.size)) throw new Error('Unbekannter Spielstand');
+    if (!d || ![1, 2, 3, 4, 5, 6].includes(d.version) || !sizesOf(d.version).includes(d.size)) {
+      throw new Error('Unbekannter Spielstand');
+    }
     const s = create(d.seed, d.size);
     const old = d.version === 1;
     const arrays = old ? ARRAYS_V1 : d.version === 2 ? ARRAYS_V2 : ARRAYS;
@@ -2225,14 +2386,20 @@
       if (!Number.isFinite(d[key])) throw new Error('Spielstand ist beschädigt');
       s[key] = d[key];
     }
-    s.tax = clamp(Math.round(s.tax), 0, 20);
+    s.tax = clamp(Math.round(s.tax), 0, MAX_TAX);
+    // Früher gab es nur einen Steuersatz: Er galt für alle drei
+    s.taxCom = s.taxInd = s.tax;
     s.milestone = clamp(Math.floor(s.milestone), 0, MILESTONES.length);
     if (d.version >= 4) readLog(s, d.log);
+    if (d.version >= 6) {
+      readFiscal(s, d.fiscal);
+      s.ties = Relations.unpack(d.ties);
+      s.people = Personas.unpack(d.people, s.type.length);
+    }
     s.disasters = d.disasters === true;
     s.sandbox = d.sandbox === true;
     const budget = d.budget || {};
-    s.budget = Object.fromEntries(['income', 'upkeep', 'tickets', 'admin', 'fees', 'fares', 'fund', 'programs', 'trade', 'imports']
-      .map((k) => [k, Number(budget[k]) || 0]));
+    s.budget = Object.fromEntries(BUDGET_KEYS.map((k) => [k, Number(budget[k]) || 0]));
 
     // Früher gab es 3 Ausbaustufen: auf die jetzigen 5 übertragen
     if (old) s.level.forEach((level, i) => { s.level[i] = [0, 1, 3, 4][level]; });
@@ -2252,8 +2419,10 @@
     isZone, isRoad, isRail, sizeOf, anchorOf, footprint, rank, unlocked, newAt, requirements,
     create, canBuild, build, recompute, tick, advice, computeBudget, serialize, deserialize, ignite,
     hasPolicy, setPolicy, policyCost, goalReached,
-    Region, COMPLEXES, TRADE_RANK, MOOD_BASE, hasDeal, setDeal, mayTrade, linkStrength,
-    LAND_STEP, MAX_SIZE, landOffer, buyLand, freeShare,
+    Region, COMPLEXES, TRADE_RANK, MOOD_BASE, hasDeal, setDeal, mayTrade, linkStrength, priceOf,
+    SUBSIDIES, SUBSIDY_LEVELS, SERVICES, SERVICE_STEPS, MAX_TAX, setTax, setSubsidy, setService, subsidyCost,
+    Relations, startProject, visit, answerRequest, railTo,
+    LAND_STEP, MAX_SIZE, landOffer, buyLand, originOf, placeOf,
     upkeepOf, ticketsOf, bonus, unitLook, metricKind, metricValue, peopleNear, transfersNear, sitePreview
   };
 

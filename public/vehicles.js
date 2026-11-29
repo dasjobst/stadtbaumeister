@@ -2,7 +2,6 @@
 (function (root) {
   'use strict';
   const { T } = root.Sim;
-  let N = root.Sim.SIZE; // Kantenlänge der Karte; sie wächst, wenn Land dazugekauft wird
 
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const CAR_COLORS = ['#e8483b', '#f4f4f2', '#2f6fd6', '#f2c318', '#33363d', '#3fae6a'];
@@ -12,7 +11,7 @@
   const WAGONS = 4;
   const WAGON_GAP = 0.44;
 
-  const inMap = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+  const inMap = (s, x, y) => x >= 0 && y >= 0 && x < s.size && y < s.size;
   const any = (list) => list[Math.floor(Math.random() * list.length)];
 
   function create() {
@@ -36,7 +35,8 @@
 
     /* ---------- Autos ---------- */
     function updateCars(s, dt, moving, roads) {
-      const isRoad = (x, y) => inMap(x, y) && root.Sim.isRoad(s.type[y * N + x]);
+      const n = s.size;
+      const isRoad = (x, y) => inMap(s, x, y) && root.Sim.isRoad(s.type[y * n + x]);
       const turn = (car) => {
         const options = DIRS.filter(([dx, dy]) => isRoad(car.x + dx, car.y + dy));
         const forward = options.filter(([dx, dy]) => !(dx === -car.dx && dy === -car.dy));
@@ -51,7 +51,7 @@
         // Auf vollen Straßen sind mehr Autos unterwegs
         if (Math.random() > 0.3 + s.traffic[i] * 0.7) continue;
         cars.push({
-          x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, lane: Math.random(),
+          x: i % n, y: (i / n) | 0, dx: 0, dy: 0, t: 1, lane: Math.random(),
           paint: Math.floor(Math.random() * CAR_COLORS.length)
         });
       }
@@ -60,7 +60,7 @@
       for (let k = cars.length - 1; k >= 0; k--) {
         const car = cars[k];
         if (moving) {
-          const here = isRoad(car.x, car.y) ? s.traffic[car.y * N + car.x] : 0;
+          const here = isRoad(car.x, car.y) ? s.traffic[car.y * n + car.x] : 0;
           car.t += (dt * 0.0016) / (1 + Math.max(0, here - 0.8) * 2.5);
         }
         if (car.t >= 1) {
@@ -76,7 +76,7 @@
         const tx = car.x + (second ? car.dx : 0), ty = car.y + (second ? car.dy : 0);
         if (!isRoad(tx, ty)) continue;
         const along = second ? car.t - 1 : car.t;
-        const i = ty * N + tx;
+        const i = ty * n + tx;
         const side = s.type[i] === T.AVENUE ? (car.lane < 0.5 ? 0.15 : 0.31) : 0.17;
         put(frame.cars, i, {
           u: car.dx * along - car.dy * side,
@@ -90,14 +90,15 @@
 
     /* ---------- Fußgänger und Radfahrer ---------- */
     function updateWalkers(s, dt, moving, roads) {
-      const isRoad = (x, y) => inMap(x, y) && root.Sim.isRoad(s.type[y * N + x]);
+      const n = s.size;
+      const isRoad = (x, y) => inMap(s, x, y) && root.Sim.isRoad(s.type[y * n + x]);
       const wanted = Math.min(150, Math.floor(s.stats.pop / 28), roads.length * 2);
       const cycling = 0.15 + (s.stats.avgTransit || 0) * 0.7;
       let tries = 0;
       while (walkers.length < wanted && tries++ < 120) {
         const i = any(roads);
         walkers.push({
-          x: i % N, y: (i / N) | 0, dx: 0, dy: 0, t: 1, side: Math.random() < 0.65 ? 1 : -1,
+          x: i % n, y: (i / n) | 0, dx: 0, dy: 0, t: 1, side: Math.random() < 0.65 ? 1 : -1,
           bike: Math.random() < cycling, color: any(CLOTHES), phase: Math.random() * 10
         });
       }
@@ -123,7 +124,7 @@
         const tx = walker.x + (second ? walker.dx : 0), ty = walker.y + (second ? walker.dy : 0);
         if (!isRoad(tx, ty)) continue;
         const along = second ? walker.t - 1 : walker.t;
-        const i = ty * N + tx;
+        const i = ty * n + tx;
         // Auf dem Gehweg, Radfahrer etwas näher an der Fahrbahn
         const side = (s.type[i] === T.AVENUE ? 0.45 : walker.bike ? 0.28 : 0.355) * walker.side;
         put(frame.walkers, i, {
@@ -137,7 +138,8 @@
 
     /* ---------- U-Bahnen ---------- */
     function updateMetros(s, dt, moving) {
-      const inTube = (x, y) => inMap(x, y) && s.tube[y * N + x] === 1;
+      const n = s.size;
+      const inTube = (x, y) => inMap(s, x, y) && s.tube[y * n + x] === 1;
       // Je Linie mit fahrenden Stationen ein Zug
       const homes = new Map();
       for (let i = 0; i < s.type.length; i++) {
@@ -146,12 +148,12 @@
       for (let k = metros.length - 1; k >= 0; k--) {
         const metro = metros[k];
         const [x, y] = metro.route[0];
-        const fine = homes.has(metro.line) && metro.route.every(([a, b]) => inTube(a, b)) && s.line[y * N + x] === metro.line;
+        const fine = homes.has(metro.line) && metro.route.every(([a, b]) => inTube(a, b)) && s.line[y * n + x] === metro.line;
         if (!fine) metros.splice(k, 1);
       }
       for (const [line, i] of homes) {
         if (metros.length >= 8 || metros.some((m) => m.line === line)) continue;
-        const start = [i % N, (i / N) | 0];
+        const start = [i % n, (i / n) | 0];
         metros.push({ line, route: [start, start], t: 1 });
       }
 
@@ -183,14 +185,15 @@
 
     /* ---------- Züge ---------- */
     function updateTrains(s, dt, moving) {
-      const isRail = (x, y) => inMap(x, y) && root.Sim.isRail(s.type[y * N + x]);
+      const n = s.size;
+      const isRail = (x, y) => inMap(s, x, y) && root.Sim.isRail(s.type[y * n + x]);
       // Startpunkte: Gleise neben arbeitenden Bahnhöfen
       const stops = [];
       let stations = 0;
       for (let i = 0; i < s.type.length; i++) {
         if (s.type[i] !== T.STATION || !s.active[i]) continue;
         if (!s.part[i]) stations++;
-        for (const [dx, dy] of DIRS) if (isRail((i % N) + dx, ((i / N) | 0) + dy)) stops.push([(i % N) + dx, ((i / N) | 0) + dy]);
+        for (const [dx, dy] of DIRS) if (isRail((i % n) + dx, ((i / n) | 0) + dy)) stops.push([(i % n) + dx, ((i / n) | 0) + dy]);
       }
       const wanted = stops.length ? Math.min(3, stations) : 0;
       while (trains.length < wanted) {
@@ -224,7 +227,7 @@
           const x = ax + (bx - ax) * behind, y = ay + (by - ay) * behind;
           const tx = Math.round(x), ty = Math.round(y);
           if (!isRail(tx, ty)) continue;
-          put(frame.trains, ty * N + tx, { u: x - tx, v: y - ty, alongU: ax !== bx, head: w === 0 });
+          put(frame.trains, ty * n + tx, { u: x - tx, v: y - ty, alongU: ax !== bx, head: w === 0 });
         }
       }
       for (const list of frame.trains.values()) list.sort((a, b) => a.u + a.v - b.u - b.v);
@@ -232,9 +235,10 @@
 
     /* ---------- Schiffe ---------- */
     function updateBoats(s, dt, moving) {
+      const n = s.size;
       const open = (x, y) => {
         const tx = Math.floor(x), ty = Math.floor(y);
-        return inMap(tx, ty) && s.terrain[ty * N + tx] === 1 && s.type[ty * N + tx] === 0;
+        return inMap(s, tx, ty) && s.terrain[ty * n + tx] === 1 && s.type[ty * n + tx] === 0;
       };
       // freies Wasser rund um Häfen und Yachthäfen
       const homes = [];
@@ -243,7 +247,7 @@
         const type = s.type[i];
         if ((type !== T.MARINA && type !== T.HARBOR) || s.part[i] || !s.active[i]) continue;
         wanted += type === T.MARINA ? 3 : 2;
-        const x = i % N, y = (i / N) | 0;
+        const x = i % n, y = (i / n) | 0;
         for (let dy = -3; dy <= 4; dy++) {
           for (let dx = -3; dx <= 4; dx++) {
             if (open(x + dx + 0.5, y + dy + 0.5)) homes.push({ x: x + dx + 0.5, y: y + dy + 0.5, sail: type === T.MARINA });
@@ -278,7 +282,7 @@
         // Richtung vom Karten- ins Bildschirmmaß umrechnen
         const sx = Math.cos(boat.heading) - Math.sin(boat.heading);
         const sy = (Math.cos(boat.heading) + Math.sin(boat.heading)) * 0.5;
-        put(frame.boats, ty * N + tx, {
+        put(frame.boats, ty * n + tx, {
           dx: (u - v) * 32, dy: (u + v) * 16, heading: Math.atan2(sy * 2, sx), sail: boat.sail, hull: boat.hull
         });
       }
@@ -287,6 +291,7 @@
     /* ---------- Flugzeuge ---------- */
     // Je Flughafeneinheit startet und landet ein Flugzeug; von großen Anlagen deutlich öfter
     function updatePlanes(s, dt, moving) {
+      const n = s.size;
       const homes = new Map();
       for (let i = 0; i < s.type.length; i++) {
         if (s.type[i] === T.AIRPORT && !s.part[i] && s.active[i] && !homes.has(s.unit[i])) homes.set(s.unit[i], i);
@@ -311,8 +316,8 @@
         if (progress >= 1) { flight.plane = null; continue; }
         // Die Startbahn verläuft entlang der u-Achse
         const flown = (plane.landing ? progress - 1 : progress) * 46;
-        const x = (airport % N) + 2 + flown + (plane.landing ? 0.8 : -0.8);
-        const y = ((airport / N) | 0) + 3.2;
+        const x = (airport % n) + 2 + flown + (plane.landing ? 0.8 : -0.8);
+        const y = ((airport / n) | 0) + 3.2;
         const climb = Math.max(0, Math.abs(flown) - 2.5);
         frame.planes.push({ x: (x - y) * 32, y: (x + y) * 16, height: 6 + Math.min(260, climb * climb * 1.1), angle: Math.PI / 4 });
       }
@@ -320,10 +325,6 @@
 
     // Liefert, was in diesem Bild zu sehen ist
     function update(s, dt, moving) {
-      if (s.size !== N) {
-        reset();
-        N = s.size;
-      }
       frame.cars.clear();
       frame.walkers.clear();
       frame.metro.length = 0;

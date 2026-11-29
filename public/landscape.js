@@ -26,9 +26,6 @@
   const FOAM = [190, 214, 206];
   const MURK = [112, 101, 62]; // so sieht Wasser mit ungeklärtem Abwasser aus
 
-  // So weit ist die erste Karte nach Landkäufen vom Rand weggerückt
-  const originOf = (s) => (s.size - root.Sim.SIZE) / 2;
-
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -122,7 +119,7 @@
       const image = context.createImageData(width, height);
       const data = image.data;
       const shift = (s.seed % 997) * 0.37;
-      const origin = originOf(s);
+      const origin = root.Sim.originOf(s);
       const color = [0, 0, 0];
       const blend = (target, amount) => {
         color[0] += (target[0] - color[0]) * amount;
@@ -187,7 +184,7 @@
 
     // Blumen, Grasbüschel und Steine; sie liegen flach auf dem Boden
     function decorate(s, left, top, width, height) {
-      const n = s.size, unit = RES * DETAIL, origin = originOf(s);
+      const n = s.size, unit = RES * DETAIL;
       const context = canvas.getContext('2d');
       context.save();
       context.beginPath();
@@ -199,7 +196,7 @@
         for (let x = first(left); x <= last(left + width); x++) {
           if (s.terrain[y * n + x] !== TERRAIN.GRASS || sample(water, n, x + 0.5, y + 0.5) > 0.12) continue;
           // Fester Zufall je Feld, damit sich beim Nachzeichnen nichts verschiebt
-          let a = (Math.imul((y - origin) * root.Sim.SIZE + (x - origin) + 1, 2654435761) ^ s.seed) >>> 0;
+          let a = (Math.imul(root.Sim.placeOf(s, y * n + x) + 1, 2654435761) ^ s.seed) >>> 0;
           const next = () => {
             a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
             return a / 4294967296;
@@ -256,10 +253,10 @@
       const n = s.size;
       const recolor = murk !== dirt;
       dirt = murk;
-      const grown = known && known.length !== s.terrain.length;
-      if (s !== city || !known || recolor || grown) {
-        const sameLand = !recolor && !grown && known && s.terrain.every((v, i) => v === known[i]) && city &&
-          city.seed === s.seed;
+      // Nach einem Landkauf passt das gemerkte Gelände nicht mehr
+      const fits = Boolean(known) && known.length === s.terrain.length;
+      if (s !== city || !fits || recolor) {
+        const sameLand = !recolor && fits && city.seed === s.seed && s.terrain.every((v, i) => v === known[i]);
         city = s;
         if (!sameLand) {
           base.width = base.height = n * RES;

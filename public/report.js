@@ -171,8 +171,8 @@
     goods: 'Warenladungen', hightech: 'Hightech-Ladungen', visitors: 'Gäste'
   };
 
-  function effectText(offer) {
-    const price = cents(offer.price);
+  function effectText(s, offer) {
+    const price = cents(Sim.priceOf(s, offer));
     switch (offer.kind) {
       case 'powerIn': return `Liefert Strom, wenn deiner nicht reicht: ${price} je genutzter Einheit, ${offer.co2 ? 'mit viel CO₂' : 'ohne CO₂'}.`;
       case 'powerOut': return `Kauft deinen übrigen Ökostrom: ${price} je Einheit.`;
@@ -251,7 +251,7 @@
             status = 'Alle Waren gehen schon an Abnehmer, die mehr zahlen.';
           } else if (on) status = RESTING[offer.kind];
           return {
-            id: offer.id, name: offer.name, effect: effectText(offer), on, status,
+            id: offer.id, name: offer.name, effect: effectText(s, offer), on, status,
             volume: Math.round(offer.volume * usable),
             money: on && deal ? deal.money : 0,
             // Abschalten geht immer, einschalten erst mit Verbindung
@@ -359,16 +359,25 @@
   // Stimmen wechseln alle drei Monate, ohne den Zufall des Spiels zu berühren
   const season = (s) => Math.floor(s.month / 3);
 
+  // Ein Satz zu einem Anliegen oder Lob; `choice` wählt eine der Formulierungen
+  function sentence(found, mood, choice) {
+    const lines = (mood === 'bad' ? CONCERNS : PRAISE)[found.topic][1];
+    return Object.entries(found.extra || {}).reduce((text, [key, value]) => text.replace(`{${key}}`, value),
+      lines[choice % lines.length]);
+  }
+
   function speak(s, i, found, mood, turn = 0) {
-    const [title, lines] = (mood === 'bad' ? CONCERNS : PRAISE)[found.topic];
-    const who = Region.mix(s.seed, i);
-    let text = lines[(Region.mix(who, season(s)) + turn) % lines.length];
-    for (const [key, value] of Object.entries(found.extra || {})) text = text.replace(`{${key}}`, value);
+    const who = Region.mix(s.seed, Sim.placeOf(s, i)); // auch nach einem Landkauf dieselbe Person
     return {
-      name: NAMES[who % NAMES.length], age: 19 + (Region.mix(who, 7) % 66), text, title, mood, topic: found.topic,
+      name: NAMES[who % NAMES.length], age: 19 + (Region.mix(who, 7) % 66),
+      text: sentence(found, mood, Region.mix(who, season(s)) + turn),
+      title: (mood === 'bad' ? CONCERNS : PRAISE)[found.topic][0], mood, topic: found.topic,
       x: i % s.size, y: (i / s.size) | 0
     };
   }
+
+  // Was bewegt die Menschen in diesem Haus gerade? Ärger und Freude, jeweils nach Stärke
+  const homeFeelings = (s, i) => homeTopics(s, i, surroundings(s));
 
   // Was sagt jemand aus genau diesem Haus?
   function homeVoice(s, i) {
@@ -389,7 +398,8 @@
     if (!homes.length) return { voices: [], concerns: [], praise: [] };
     const around = surroundings(s);
     const shuffle = Region.mix(s.seed, season(s));
-    homes.sort((a, b) => Region.mix(shuffle, a) - Region.mix(shuffle, b));
+    const lot = (i) => Region.mix(shuffle, Sim.placeOf(s, i));
+    homes.sort((a, b) => lot(a) - lot(b));
 
     const tally = { bad: new Map(), good: new Map() };
     let people = 0;
@@ -434,7 +444,10 @@
     return { voices: out, concerns: share(bad, CONCERNS), praise: share(good, PRAISE) };
   }
 
-  const Report = { METRICS, format, complexOf, objectStats, cityObjects, tradeOverview, voices, homeVoice, railLinks };
+  const Report = {
+    METRICS, format, complexOf, objectStats, cityObjects, tradeOverview, voices, homeVoice, railLinks,
+    CONCERNS, PRAISE, sentence, homeFeelings
+  };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Report;
   else root.Report = Report;
